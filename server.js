@@ -29,7 +29,7 @@ const TM_PERMISSIONS = [
   'suppliers.view','suppliers.create','suppliers.edit','suppliers.delete',
   'sellers.view','sellers.create','sellers.edit','sellers.delete',
   'tours.view','tours.create','tours.edit','tours.delete',
-  'purchase_orders.view','purchase_orders.create','purchase_orders.edit','purchase_orders.delete',
+  'purchase_orders.view','purchase_orders.create','purchase_orders.edit','purchase_orders.delete','purchase_orders.correct_invoiced',
   'sales.view','sales.create','sales.edit','sales.delete','sales.receive',
   'payments.view','payments.create','payments.edit','payments.delete',
   'other_sales.view','other_sales.create','other_sales.receive','other_sales.cancel',
@@ -579,6 +579,113 @@ app.post('/api/purchase-orders', async (req, res) => {
 });
 
 
+
+const tmCorrectionCrypto=require('crypto');
+function tmCorrectionError(message,httpStatus=409){const e=new Error(message);e.httpStatus=httpStatus;return e;}
+function tmCorrectionDate(v){return v instanceof Date?v.toISOString().slice(0,10):String(v||'').slice(0,10);}
+function tmCorrectionRound(v){return Math.round((Number(v)+Number.EPSILON)*100)/100;}
+function tmCorrectionSameMoney(a,b){return tmCorrectionRound(a)===tmCorrectionRound(b);}
+function tmCorrectionLinesMatch(a,b){return a.length===b.length&&a.every((l,i)=>l.tour_id&&l.tour_id===b[i]?.tourId&&Number(l.quantity)===Number(b[i]?.quantity));}
+async function tmCorrectionAccess(client,userId,permission){
+ const r=await client.query("SELECT u.role,u.active,EXISTS(SELECT 1 FROM user_permissions p WHERE p.user_id=u.id AND p.permission=$2 AND p.allowed=true) AS allowed FROM users u WHERE u.id=$1",[userId,permission]);
+ const u=r.rows[0];return !!(u?.active&&(u.role==='admin'||u.allowed));
+}
+async function tmCorrectionFindSale(client,o){
+ const r=await client.query("SELECT * FROM sales WHERE id=$1 OR (operation_number=$2 AND $2 IS NOT NULL) ORDER BY id FOR UPDATE",[o.sale_id||null,o.operation_number||null]);
+ if(r.rows.length>1||(o.sale_id&&(!r.rows.length||r.rows[0].id!==o.sale_id)))throw tmCorrectionError('La OC tiene vínculos de factura inconsistentes. Requiere revisión administrativa.');
+ return r.rows[0]||null;
+}
+async function tmCorrectionSnapshot(client,o,sale){
+ const orderItems=(await client.query("SELECT * FROM purchase_order_items WHERE purchase_order_id=$1 AND active=TRUE ORDER BY position,created_at,id FOR UPDATE",[o.id])).rows;
+ const saleItems=(await client.query("SELECT * FROM sale_items WHERE sale_id=$1 AND active=TRUE ORDER BY position,created_at,id FOR UPDATE",[sale.id])).rows;
+ const paid=o.payment_status==='Pagado'||!!(await client.query("SELECT 1 FROM payment_purchase_orders WHERE purchase_order_id=$1 LIMIT 1",[o.id])).rows.length;
+ const data={order:o,sale,orderItems,saleItems,paid};
+ return {...data,version:tmCorrectionCrypto.createHash('sha256').update(JSON.stringify(data)).digest('hex')};
+}
+function tmCorrectionBuild(d,before){
+ const reason=String(d.reason||'').trim(),order=d.order||{},sale=before.sale;
+ if(reason.length<5||reason.length>2000)throw tmCorrectionError('Ingrese un motivo de 5 a 2000 caracteres.',400);
+ const raw=Array.isArray(order.items)&&order.items.length?order.items:[{tourId:order.tourId,quantity:order.pax,unitCost:order.unitCost}];
+ const prices=d.prices;
+ if(!Array.isArray(prices)||prices.length!==raw.length||raw.length>100)throw tmCorrectionError('Revise los precios de todos los servicios.',400);
+ if(!order.clientId||!order.supplierId||!order.sellerId||!String(order.customerName||'').trim()||!/^\d{4}-\d{2}-\d{2}$/.test(order.serviceDate||'')||!Number.isFinite(Date.parse(order.serviceDate))||order.currency!=='USD')throw tmCorrectionError('Revise cliente, proveedor, vendedor, fecha y moneda USD.',400);
+ const taxRate=Number(order.taxRate),saleTax=Number(sale.tax_rate),discount=Number(sale.discount_percent||0);
+ if(![0,13].includes(taxRate)||![0,13].includes(saleTax)||!Number.isFinite(discount)||discount<0||discount>100)throw tmCorrectionError('Revise impuestos y descuento existentes.',400);
+ const valid=(x,min,max=100000000)=>Number.isFinite(x)&&x>=min&&x<=max;
+ const lines=raw.map((x,i)=>{
+  const q=Number(x.quantity),cost=Number(x.unitCost),price=Number(prices[i]);
+  if(!x.tourId||!valid(q,.01,100000)||!valid(cost,0)||!valid(price,.01)||tmCorrectionRound(q)!==q||tmCorrectionRound(cost)!==cost||tmCorrectionRound(price)!==price)throw tmCorrectionError('Cantidad, costo o precio inválido. Use hasta dos decimales.',400);
+  const subtotal=tmCorrectionRound(q*cost),tax=tmCorrectionRound(subtotal*taxRate/100);
+  return {tourId:x.tourId,quantity:q,unitCost:cost,unitPrice:price,costSubtotal:subtotal,costTax:tax,costTotal:tmCorrectionRound(subtotal+tax),saleSubtotal:tmCorrectionRound(q*price),position:i};
+ });
+ const sum=k=>tmCorrectionRound(lines.reduce((a,x)=>a+x[k],0));
+ const subtotal=sum('costSubtotal'),tax=sum('costTax'),total=sum('costTotal'),saleSubtotal=sum('saleSubtotal'),discountAmount=tmCorrectionRound(saleSubtotal*discount/100),taxable=tmCorrectionRound(saleSubtotal-discountAmount),saleTaxAmount=tmCorrectionRound(taxable*saleTax/100),saleTotal=tmCorrectionRound(taxable+saleTaxAmount);
+ if(before.paid&&(order.supplierId!==before.order.supplier_id||order.currency!==(before.order.currency||'USD')||!tmCorrectionSameMoney(subtotal,before.order.subtotal)||!tmCorrectionSameMoney(tax,before.order.tax_amount)||!tmCorrectionSameMoney(total,before.order.total)))throw tmCorrectionError('La OC ya fue pagada. No puede cambiar proveedor, moneda ni importes del costo hasta conciliar el pago.');
+ const reset=sale.receive_status==='Recibido'&&!tmCorrectionSameMoney(saleTotal,sale.total);
+ return {reason,order,lines,taxRate,saleTax,discount,subtotal,tax,total,saleSubtotal,discountAmount,taxable,saleTaxAmount,saleTotal,passengers:sum('quantity'),reset};
+}
+async function tmCorrectionReadOrder(client,id){
+ const r=await client.query('SELECT * FROM purchase_orders WHERE id=$1 FOR UPDATE',[id]);
+ if(!r.rows.length)throw tmCorrectionError('OC no encontrada.',404);
+ return r.rows[0];
+}
+async function tmCorrectionLogistics(client,o,d,actor){
+ if(!d.updatedAt||new Date(d.updatedAt).getTime()!==new Date(o.updated_at).getTime())throw tmCorrectionError('La OC cambió. Actualice la pantalla.');
+ const time=String(d.time||'').trim();
+ if(time&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))throw tmCorrectionError('Hora inválida.',400);
+ if([d.place,d.dropOff,d.notes].some(v=>String(v||'').length>4000))throw tmCorrectionError('Texto demasiado extenso.',400);
+ return (await client.query("UPDATE purchase_orders SET service_time=$1,pickup_place=$2,drop_off=$3,notes=$4,updated_at=NOW(),updated_by_user_id=$5 WHERE id=$6 RETURNING *",[time||null,d.place||null,d.dropOff||null,d.notes||null,actor,o.id])).rows[0];
+}
+async function tmCorrectionPrepareAudit(){
+ await pool.query("CREATE TABLE IF NOT EXISTS invoiced_order_corrections(id BIGSERIAL PRIMARY KEY,order_id UUID NOT NULL,sale_id UUID NOT NULL,changed_by UUID NOT NULL,changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),reason TEXT NOT NULL,before_state JSONB NOT NULL,after_state JSONB NOT NULL)");
+ await pool.query("CREATE INDEX IF NOT EXISTS idx_invoiced_order_corrections_order ON invoiced_order_corrections(order_id,changed_at DESC)");
+}
+app.get('/api/purchase-orders/:id/correction',async(req,res)=>{
+ if(!req.session.user)return res.status(401).json({error:'No autenticado.'});
+ const c=await pool.connect();
+ try{
+  await c.query('BEGIN');
+  if(!await tmCorrectionAccess(c,req.session.user.id,'purchase_orders.correct_invoiced'))throw tmCorrectionError('No tiene permiso para corregir OC facturadas.',403);
+  const o=await tmCorrectionReadOrder(c,req.params.id),sale=await tmCorrectionFindSale(c,o);
+  if(!sale)throw tmCorrectionError('La OC no está facturada.');
+  const snap=await tmCorrectionSnapshot(c,o,sale);
+  const history=(await c.query("SELECT a.id,a.changed_at,a.reason,a.before_state,a.after_state,COALESCE(u.name,'Usuario anterior') AS actor FROM invoiced_order_corrections a LEFT JOIN users u ON u.id=a.changed_by WHERE a.order_id=$1 ORDER BY a.changed_at DESC,a.id DESC",[o.id])).rows;
+  await c.query('COMMIT');res.json({...snap,history});
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});res.status(e.httpStatus||500).json({error:e.httpStatus?e.message:'No fue posible consultar la corrección.'});}finally{c.release();}
+});
+app.put('/api/purchase-orders/:id/correction',async(req,res)=>{
+ if(!req.session.user)return res.status(401).json({error:'No autenticado.'});
+ const c=await pool.connect();
+ try{
+  await c.query('BEGIN');
+  const actor=req.session.user.id;
+  if(!await tmCorrectionAccess(c,actor,'purchase_orders.correct_invoiced'))throw tmCorrectionError('No tiene permiso para corregir OC facturadas.',403);
+  const o=await tmCorrectionReadOrder(c,req.params.id);
+  if((o.status||'active')!=='active')throw tmCorrectionError('La OC está cancelada.');
+  const sale=await tmCorrectionFindSale(c,o);
+  if(!sale)throw tmCorrectionError('La OC no está facturada.');
+  const before=await tmCorrectionSnapshot(c,o,sale),d=req.body||{};
+  if(!d.version||d.version!==before.version)throw tmCorrectionError('La OC, factura o estado de pago cambió. Abra nuevamente la corrección.');
+  const v=tmCorrectionBuild(d,before),x=v.order;
+  const names=(await c.query('SELECT id,name FROM tours WHERE id=ANY($1::uuid[])',[v.lines.map(l=>l.tourId)])).rows;
+  const map=new Map(names.map(t=>[t.id,t.name]));
+  if(v.lines.some(l=>!map.has(l.tourId)))throw tmCorrectionError('Uno de los tours no existe.',400);
+  const first=v.lines[0];
+  await c.query('UPDATE purchase_order_items SET active=FALSE,updated_at=NOW() WHERE purchase_order_id=$1 AND active=TRUE',[o.id]);
+  await c.query('UPDATE sale_items SET active=FALSE,updated_at=NOW() WHERE sale_id=$1 AND active=TRUE',[sale.id]);
+  for(const l of v.lines){
+   const name=map.get(l.tourId);
+   await c.query("INSERT INTO purchase_order_items(id,purchase_order_id,tour_id,description,quantity,unit_cost,subtotal,tax_rate,tax_amount,total,position,active) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,TRUE)",[tmCorrectionCrypto.randomUUID(),o.id,l.tourId,name,l.quantity,l.unitCost,l.costSubtotal,v.taxRate,l.costTax,l.costTotal,l.position]);
+   await c.query("INSERT INTO sale_items(id,sale_id,tour_id,description,quantity,unit_price,subtotal,position,active) VALUES($1,$2,$3,$4,$5,$6,$7,$8,TRUE)",[tmCorrectionCrypto.randomUUID(),sale.id,l.tourId,name,l.quantity,l.unitPrice,l.saleSubtotal,l.position]);
+  }
+  const updatedOrder=(await c.query("UPDATE purchase_orders SET client_id=$1,supplier_id=$2,seller_id=$3,tour_id=$4,client_name=$5,service_date=$6,service_time=$7,pickup_place=$8,drop_off=$9,passengers=$10,unit_cost=$11,subtotal=$12,tax_rate=$13,tax_amount=$14,total=$15,currency='USD',notes=$16,sale_id=$17,updated_by_user_id=$18,updated_at=NOW() WHERE id=$19 RETURNING *",[x.clientId,x.supplierId,x.sellerId,first.tourId,String(x.customerName).trim(),x.serviceDate,x.time||null,x.place||null,x.dropOff||null,v.passengers,first.unitCost,v.subtotal,v.taxRate,v.tax,v.total,x.notes||null,sale.id,actor,o.id])).rows[0];
+  const updatedSale=(await c.query("UPDATE sales SET client_id=$1,seller_id=$2,tour_id=$3,client_name=$4,service_date=$5,passengers=$6,unit_price=$7,subtotal=$8,discount_amount=$9,taxable_amount=$10,tax_amount=$11,total=$12,currency='USD',receive_status=CASE WHEN $13 THEN 'Pendiente' ELSE receive_status END,received_by_user_id=CASE WHEN $13 THEN NULL ELSE received_by_user_id END,received_at=CASE WHEN $13 THEN NULL ELSE received_at END,receive_note=CASE WHEN $13 THEN NULL ELSE receive_note END WHERE id=$14 RETURNING *",[x.clientId,x.sellerId,first.tourId,String(x.customerName).trim(),x.serviceDate,v.passengers,first.unitPrice,v.saleSubtotal,v.discountAmount,v.taxable,v.saleTaxAmount,v.saleTotal,v.reset,sale.id])).rows[0];
+  const after=await tmCorrectionSnapshot(c,updatedOrder,updatedSale);
+  await c.query("INSERT INTO invoiced_order_corrections(order_id,sale_id,changed_by,reason,before_state,after_state) VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)",[o.id,sale.id,actor,v.reason,JSON.stringify(before),JSON.stringify(after)]);
+  await c.query('COMMIT');res.json({ok:true,orderNumber:o.number,saleNumber:sale.number,reset:v.reset});
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});console.error('Corrección coordinada:',e.message);res.status(e.httpStatus||500).json({error:e.httpStatus?e.message:'No se pudo corregir la OC y factura. No se guardaron cambios.'});}finally{c.release();}
+});
+
 app.put('/api/purchase-orders/:id', async (req, res) => {
 
   if (!req.session.user)
@@ -649,6 +756,16 @@ app.put('/api/purchase-orders/:id', async (req, res) => {
         conflict: true,
         order: currentOrder
       });
+    }
+
+    const linkedSale=await tmCorrectionFindSale(client,currentOrder);
+    if(linkedSale&&d.logisticsOnly!==true){
+      await client.query('ROLLBACK');
+      return res.status(409).json({error:'OC facturada: utilice la corrección coordinada autorizada o edite únicamente logística.'});
+    }
+    if(d.logisticsOnly===true){
+      const updated=await tmCorrectionLogistics(client,currentOrder,d,req.session.user.id);
+      await client.query('COMMIT');return res.json({order:updated});
     }
 
     // ============================================================
@@ -1060,8 +1177,8 @@ app.put('/api/purchase-orders/:id', async (req, res) => {
 
     console.error('Error actualizando OC:', e);
 
-    res.status(500).json({
-      error: 'No fue posible actualizar la orden de compra.'
+    res.status(e.httpStatus||500).json({
+      error: e.httpStatus?e.message:'No fue posible actualizar la orden de compra.'
     });
 
   } finally {
@@ -2725,7 +2842,7 @@ app.patch('/api/sales/:id', async (req,res) => {
 
     client=await pool.connect();
     await client.query('BEGIN');
-    const existing=await client.query('SELECT id,passengers FROM sales WHERE id=$1 FOR UPDATE',[req.params.id]);
+    const existing=await client.query('SELECT id,passengers,total,receive_status,payment_method FROM sales WHERE id=$1 FOR UPDATE',[req.params.id]);
     if(!existing.rows.length){
       await client.query('ROLLBACK');
       return res.status(404).json({error:'Factura no encontrada.'});
@@ -2769,6 +2886,7 @@ app.patch('/api/sales/:id', async (req,res) => {
     const tax=round(taxableAmount*taxRate/100);
     const total=round(taxableAmount+tax);
 
+    const reset=sale.receive_status==='Recibido'&&(!tmCorrectionSameMoney(total,sale.total)||String(method||'')!==String(sale.payment_method||''));
     for(const item of edited){
       await client.query(`
         UPDATE sale_items SET unit_price=$1,subtotal=$2,updated_at=NOW()
@@ -2779,11 +2897,11 @@ app.patch('/api/sales/:id', async (req,res) => {
     await client.query(`
       UPDATE sales SET unit_price=$1,subtotal=$2,discount_percent=$3,
         discount_amount=$4,taxable_amount=$5,tax_rate=$6,tax_amount=$7,
-        total=$8,payment_method=$9
+        total=$8,payment_method=$9,receive_status=CASE WHEN $11 THEN 'Pendiente' ELSE receive_status END,received_by_user_id=CASE WHEN $11 THEN NULL ELSE received_by_user_id END,received_at=CASE WHEN $11 THEN NULL ELSE received_at END,receive_note=CASE WHEN $11 THEN NULL ELSE receive_note END
       WHERE id=$10
-    `,[unitPrice,subtotal,discount,discountAmount,taxableAmount,taxRate,tax,total,method||null,sale.id]);
+    `,[unitPrice,subtotal,discount,discountAmount,taxableAmount,taxRate,tax,total,method||null,sale.id,reset]);
     await client.query('COMMIT');
-    res.json({ok:true,sale:{unitPrice,subtotal,discount,discountAmount,taxableAmount,taxRate,tax,total,paymentMethod:method},items:edited});
+    res.json({ok:true,sale:{unitPrice,subtotal,discount,discountAmount,taxableAmount,taxRate,tax,total,paymentMethod:method,...(reset?{receiveStatus:'Pendiente',receivedBy:'',receivedAt:null,receiveNote:''}:{})},items:edited});
   } catch(e) {
     if(client)await client.query('ROLLBACK').catch(()=>{});
     console.error('Error editando factura de Tours:',e);
@@ -3053,8 +3171,7 @@ async function replaceState(client, db, actorId) {
       const linkedOrder=(db.orders||[]).find(o=>o.id===sale.orderId||o.saleId===sale.id);
       if(!linkedOrder?.id){const err=new Error('La factura requiere una OC existente.');err.httpStatus=409;throw err;}
       const orderCheck=await client.query(`
-        SELECT id,number,operation_number,sale_id,COALESCE(status,'active') AS status
-        FROM purchase_orders WHERE id=$1 FOR UPDATE
+        SELECT * FROM purchase_orders WHERE id=$1 FOR UPDATE
       `,[linkedOrder.id]);
       const order=orderCheck.rows[0];
       if(!order||order.status==='cancelled'||order.sale_id||order.operation_number!==sale.op||
@@ -3062,6 +3179,18 @@ async function replaceState(client, db, actorId) {
         const err=new Error('La OC no existe, está cancelada, ya tiene factura o no coincide con la operación. Actualice la pantalla.');
         err.httpStatus=409;throw err;
       }
+      const already=await tmCorrectionFindSale(client,order);
+      if(already)throw tmCorrectionError('La OC ya tiene factura. Actualice la pantalla.');
+      const source=(await client.query("SELECT tour_id,description,quantity FROM purchase_order_items WHERE purchase_order_id=$1 AND active=TRUE ORDER BY position,created_at,id FOR UPDATE",[order.id])).rows;
+      if(!source.length){
+        const t=(await client.query('SELECT name FROM tours WHERE id=$1',[order.tour_id])).rows[0];
+        source.push({tour_id:order.tour_id,description:t?.name||'Servicio',quantity:order.passengers});
+      }
+      const sent=Array.isArray(sale.items)?sale.items:[];
+      if(!tmCorrectionLinesMatch(source,sent)||sale.clientId!==order.client_id||sale.sellerId!==order.seller_id||String(sale.customerName||'').trim()!==String(order.client_name||'').trim()||tmCorrectionDate(sale.serviceDate)!==tmCorrectionDate(order.service_date)||(order.currency||'USD')!=='USD')
+        throw tmCorrectionError('Los servicios o datos de la OC cambiaron. Actualice la pantalla antes de facturar.');
+      for(let i=0;i<source.length;i++){sent[i].description=source[i].description;sent[i].tour=source[i].description;}
+      sale.currency='USD';
       newSaleOrders.set(sale.id,linkedOrder.id);
     }
 
@@ -3548,6 +3677,7 @@ async function startServer() {
     await saleItemsReady;
     await otherSalesReady;
     await salesControlReady;
+    await tmCorrectionPrepareAudit();
     await reconcileSaleLinks();
 
     app.listen(port, () => {
