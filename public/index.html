@@ -6877,7 +6877,7 @@ function sales(){
              <td>
                <div class="tm-sales-actions">
                  <button class="secondary" onclick="previewSale('${s.id}')">Vista previa</button>
-                 <button class="secondary" onclick="editSaleForm('${s.id}')">Editar</button>
+                 ${tmCan('sales.edit')?`<button class="secondary" onclick="editSaleForm('${s.id}')">Editar</button>`:''}
                  ${s.receiveStatus==='Pendiente'&&tmCan('sales.receive')
                    ?'<button class="tm-sale-receive-btn" onclick="tmReceiveSale(\''+s.id+'\')">Recibido</button>'
                    :''}
@@ -8270,6 +8270,7 @@ function tmSaleEditReadItems(){
 
 
 function editSaleForm(id){
+  if(!tmCan('sales.edit'))return alert('No tiene permiso para editar facturas de Tours.');
 
   const s=db.sales.find(
     x=>x.id===id
@@ -8947,6 +8948,7 @@ function saleEditCalc(){
 
 
 async function saveSaleEdit(id){
+  if(!tmCan('sales.edit'))return alert('No tiene permiso para editar facturas de Tours.');
 
   const s=db.sales.find(
     x=>x.id===id
@@ -9134,9 +9136,25 @@ async function saveSaleEdit(id){
 
   try{
 
-    await saveDB();
+    const response=await fetch('/api/sales/'+encodeURIComponent(id),{
+      method:'PATCH',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        discount:s.discount,taxRate:s.taxRate,paymentMethod:s.paymentMethod,
+        unitPrice:s.unitPrice,
+        items:(s.items||[]).map(item=>({id:item.id,unitPrice:item.unitPrice}))
+      })
+    });
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok||!result.ok)throw new Error(result.error||'No se pudo actualizar la factura.');
+    Object.assign(s,result.sale);
+    for(const item of (s.items||[])){
+      const saved=(result.items||[]).find(x=>x.id===item.id);
+      if(saved)Object.assign(item,saved);
+    }
 
     closeModal();
+    render();
 
     alert(
       'Factura '+s.number+' actualizada.'
