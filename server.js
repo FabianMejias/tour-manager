@@ -228,10 +228,11 @@ function tmOCQuote(d,items){
  if(![0,13].includes(rate)||d.currency!=='USD')throw tmCorrectionError('Revise moneda USD e IVA de venta.',400);
  const lines=items.map(x=>{
   const p=x.unitSalePrice;
+  if(!x.tourId||!Number.isFinite(Number(x.quantity))||Number(x.quantity)<=0||Number(x.quantity)>100000)throw tmCorrectionError('Cantidad o servicio inválido.',400);
   if(p==null||p===''||!Number.isFinite(Number(p))||Number(p)<=0||Number(p)>100000000||tmCorrectionRound(p)!==Number(p))throw tmCorrectionError('Ingrese un precio de venta válido para cada servicio.',400);
   return {tourId:x.tourId,quantity:Number(x.quantity),unitPrice:Number(p)};
  });
- return {taxRate:rate,lines};
+ return {taxRate:rate,lines,discount:0};
 }
 async function tmOCSaveQuote(c,id,quote,actor){
  const old=(await c.query('SELECT customer_quote FROM purchase_orders WHERE id=$1',[id])).rows[0]?.customer_quote||null;
@@ -246,7 +247,7 @@ async function tmOCPrepareQuote(){
 function tmOCValidateInvoice(quote,sale){
  if(!quote)return;
  const items=Array.isArray(sale.items)?sale.items:[];
- if(Number(sale.discount||0)!==0||Number(sale.taxRate)!==quote.taxRate||items.length!==quote.lines.length||quote.lines.some((x,i)=>x.tourId!==items[i]?.tourId||x.quantity!==Number(items[i]?.quantity)||!tmCorrectionSameMoney(x.unitPrice,items[i]?.unitPrice)))
+ if(Number(sale.discount||0)!==Number(quote.discount||0)||Number(sale.taxRate)!==quote.taxRate||items.length!==quote.lines.length||quote.lines.some((x,i)=>x.tourId!==items[i]?.tourId||x.quantity!==Number(items[i]?.quantity)||!tmCorrectionSameMoney(x.unitPrice,items[i]?.unitPrice)))
   throw tmCorrectionError('La factura debe coincidir con el precio pactado y el IVA de la OC. Corrija primero la OC.',409);
 }
 
@@ -712,6 +713,8 @@ app.put('/api/purchase-orders/:id/correction',async(req,res)=>{
   }
   const updatedOrder=(await c.query("UPDATE purchase_orders SET client_id=$1,supplier_id=$2,seller_id=$3,tour_id=$4,client_name=$5,service_date=$6,service_time=$7,pickup_place=$8,drop_off=$9,passengers=$10,unit_cost=$11,subtotal=$12,tax_rate=$13,tax_amount=$14,total=$15,currency='USD',notes=$16,sale_id=$17,updated_by_user_id=$18,updated_at=NOW() WHERE id=$19 RETURNING *",[x.clientId,x.supplierId,x.sellerId,first.tourId,String(x.customerName).trim(),x.serviceDate,x.time||null,x.place||null,x.dropOff||null,v.passengers,first.unitCost,v.subtotal,v.taxRate,v.tax,v.total,x.notes||null,sale.id,actor,o.id])).rows[0];
   const updatedSale=(await c.query("UPDATE sales SET client_id=$1,seller_id=$2,tour_id=$3,client_name=$4,service_date=$5,passengers=$6,unit_price=$7,subtotal=$8,discount_amount=$9,taxable_amount=$10,tax_amount=$11,total=$12,currency='USD',receive_status=CASE WHEN $13 THEN 'Pendiente' ELSE receive_status END,received_by_user_id=CASE WHEN $13 THEN NULL ELSE received_by_user_id END,received_at=CASE WHEN $13 THEN NULL ELSE received_at END,receive_note=CASE WHEN $13 THEN NULL ELSE receive_note END WHERE id=$14 RETURNING *",[x.clientId,x.sellerId,first.tourId,String(x.customerName).trim(),x.serviceDate,v.passengers,first.unitPrice,v.saleSubtotal,v.discountAmount,v.taxable,v.saleTaxAmount,v.saleTotal,v.reset,sale.id])).rows[0];
+  const quote={taxRate:v.saleTax,discount:v.discount,lines:v.lines.map(l=>({tourId:l.tourId,quantity:l.quantity,unitPrice:l.unitPrice}))};
+  await tmOCSaveQuote(c,o.id,quote,actor);updatedOrder.customer_quote=quote;
   const after=await tmCorrectionSnapshot(c,updatedOrder,updatedSale);
   await c.query("INSERT INTO invoiced_order_corrections(order_id,sale_id,changed_by,reason,before_state,after_state) VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)",[o.id,sale.id,actor,v.reason,JSON.stringify(before),JSON.stringify(after)]);
   await c.query('COMMIT');res.json({ok:true,orderNumber:o.number,saleNumber:sale.number,reset:v.reset});
@@ -2700,6 +2703,13 @@ app.patch('/api/sales/:id', async (req,res) => {
       return res.status(404).json({error:'Factura no encontrada.'});
     }
     const sale=existing.rows[0];
+    const linked=(await client.query('SELECT customer_quote FROM purchase_orders WHERE sale_id=$1',[sale.id])).rows;
+    if(linked.some(x=>x.customer_quote)){
+      const previous=(await client.query('SELECT discount_percent,tax_rate,unit_price FROM sales WHERE id=$1',[sale.id])).rows[0];
+      const previousItems=(await client.query('SELECT id,unit_price FROM sale_items WHERE sale_id=$1 AND active=TRUE',[sale.id])).rows;
+      const submitted=Array.isArray(d.items)?d.items:[];
+      if(discount!==Number(previous.discount_percent)||taxRate!==Number(previous.tax_rate)||(previousItems.length?(submitted.length!==previousItems.length||previousItems.some(x=>!submitted.some(y=>y.id===x.id&&tmCorrectionSameMoney(y.unitPrice,x.unit_price)))):!tmCorrectionSameMoney(d.unitPrice,previous.unit_price))){await client.query('ROLLBACK');return res.status(409).json({error:'Los importes de esta factura están vinculados a la OC. Utilice Modificar OC facturada para cambios financieros.'});}
+    }
     const details=await client.query(`
       SELECT id,quantity,unit_price,position FROM sale_items
       WHERE sale_id=$1 AND active=TRUE ORDER BY position,created_at,id FOR UPDATE
@@ -3282,9 +3292,7 @@ async function replaceState(client, db, actorId) {
               throw err;
             }
 
-            description =
-              tourResult.rows[0].name ||
-              description;
+            description = description || tourResult.rows[0].name;
           }
 
           if (!description) {
