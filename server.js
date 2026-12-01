@@ -221,6 +221,35 @@ async function tmHasPermission(req, permission) {
   return r.rows.length > 0;
 }
 
+
+function tmOCQuote(d,items){
+ if(d.customerTaxRate==null)throw tmCorrectionError('Actualice la pantalla: falta el IVA de venta.',400);
+ const rate=Number(d.customerTaxRate);
+ if(![0,13].includes(rate)||d.currency!=='USD')throw tmCorrectionError('Revise moneda USD e IVA de venta.',400);
+ const lines=items.map(x=>{
+  const p=x.unitSalePrice;
+  if(p==null||p===''||!Number.isFinite(Number(p))||Number(p)<=0||Number(p)>100000000||tmCorrectionRound(p)!==Number(p))throw tmCorrectionError('Ingrese un precio de venta válido para cada servicio.',400);
+  return {tourId:x.tourId,quantity:Number(x.quantity),unitPrice:Number(p)};
+ });
+ return {taxRate:rate,lines};
+}
+async function tmOCSaveQuote(c,id,quote,actor){
+ const old=(await c.query('SELECT customer_quote FROM purchase_orders WHERE id=$1',[id])).rows[0]?.customer_quote||null;
+ if(JSON.stringify(old)===JSON.stringify(quote))return;
+ await c.query('UPDATE purchase_orders SET customer_quote=$1::jsonb WHERE id=$2',[JSON.stringify(quote),id]);
+ await c.query('INSERT INTO oc_customer_quote_audit(order_id,actor_id,before_state,after_state) VALUES($1,$2,$3::jsonb,$4::jsonb)',[id,actor,JSON.stringify(old),JSON.stringify(quote)]);
+}
+async function tmOCPrepareQuote(){
+ await pool.query('ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS customer_quote JSONB');
+ await pool.query('CREATE TABLE IF NOT EXISTS oc_customer_quote_audit(id BIGSERIAL PRIMARY KEY,order_id UUID NOT NULL,actor_id UUID NOT NULL,changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),before_state JSONB,after_state JSONB NOT NULL)');
+}
+function tmOCValidateInvoice(quote,sale){
+ if(!quote)return;
+ const items=Array.isArray(sale.items)?sale.items:[];
+ if(Number(sale.discount||0)!==0||Number(sale.taxRate)!==quote.taxRate||items.length!==quote.lines.length||quote.lines.some((x,i)=>x.tourId!==items[i]?.tourId||x.quantity!==Number(items[i]?.quantity)||!tmCorrectionSameMoney(x.unitPrice,items[i]?.unitPrice)))
+  throw tmCorrectionError('La factura debe coincidir con el precio pactado y el IVA de la OC. Corrija primero la OC.',409);
+}
+
 app.post('/api/purchase-orders', async (req, res) => {
   if (!req.session.user)
     return res.status(401).json({ error: 'No autenticado.' });
@@ -395,9 +424,8 @@ app.post('/api/purchase-orders', async (req, res) => {
         d.serviceDate
       ]);
 
-      if (rateResult.rows.length) {
-        unitCost = Number(rateResult.rows[0].cost || 0);
-      }
+      // El costo acordado en pantalla es autoritativo; no sustituirlo al guardar.
+      if(rawItem.unitCost==null||rawItem.unitCost==='')throw tmCorrectionError('Ingrese el costo negociado.',400);
 
       if (!Number.isFinite(unitCost) || unitCost < 0) {
         const err = new Error(
@@ -427,6 +455,7 @@ app.post('/api/purchase-orders', async (req, res) => {
       });
     }
 
+    const quote=tmOCQuote(d,incomingItems);
     const firstItem = processedItems[0];
 
     const finalPassengers = processedItems.reduce(
@@ -553,6 +582,8 @@ app.post('/api/purchase-orders', async (req, res) => {
       ]);
     }
 
+    await tmOCSaveQuote(client,id,quote,req.session.user.id);
+    r.rows[0].customer_quote=quote;
     await client.query('COMMIT');
 
     res.status(201).json({
@@ -569,8 +600,8 @@ app.post('/api/purchase-orders', async (req, res) => {
         error: 'El consecutivo de la OC u operación ya existe. Intente nuevamente.'
       });
 
-    res.status(500).json({
-      error: 'No fue posible crear la orden de compra.'
+    res.status(e.httpStatus||500).json({
+      error: e.httpStatus?e.message:'No fue posible crear la orden de compra.'
     });
 
   } finally {
@@ -1101,6 +1132,9 @@ app.put('/api/purchase-orders/:id', async (req, res) => {
         req.session.user.id
       ]);
 
+      const quote=tmOCQuote(d,d.items);
+      await tmOCSaveQuote(client,req.params.id,quote,req.session.user.id);
+      r.rows[0].customer_quote=quote;
       await client.query('COMMIT');
 
       return res.json({
@@ -1164,6 +1198,9 @@ app.put('/api/purchase-orders/:id', async (req, res) => {
       req.session.user.id
     ]);
 
+    const quote=tmOCQuote(d,[{tourId:d.tourId,quantity:d.pax,unitSalePrice:d.unitSalePrice}]);
+    await tmOCSaveQuote(client,req.params.id,quote,req.session.user.id);
+    r.rows[0].customer_quote=quote;
     await client.query('COMMIT');
 
     res.json({
@@ -2766,7 +2803,7 @@ async function getState(client) {
       ) rate ON TRUE
       ORDER BY t.name
     `),
-    client.query(`SELECT id,number,operation_number,client_id,supplier_id,seller_id,tour_id,client_name,issue_date,service_date,service_time,pickup_place,drop_off,passengers,unit_cost,subtotal,tax_rate,tax_amount,total,currency,notes,payment_status,payment_date,payment_receipt,sale_id,updated_at,updated_by_user_id,status,cancellation_reason,cancellation_notes,cancelled_at,cancelled_by_user_id FROM purchase_orders ORDER BY number DESC`),
+    client.query(`SELECT id,number,operation_number,client_id,supplier_id,seller_id,tour_id,client_name,issue_date,service_date,service_time,pickup_place,drop_off,passengers,unit_cost,subtotal,tax_rate,tax_amount,total,currency,notes,payment_status,payment_date,payment_receipt,sale_id,updated_at,updated_by_user_id,status,cancellation_reason,cancellation_notes,cancelled_at,cancelled_by_user_id,customer_quote FROM purchase_orders ORDER BY number DESC`),
     client.query(`SELECT id,number,operation_number,client_id,seller_id,tour_id,client_name,service_date,passengers,unit_price,subtotal,discount_percent,discount_amount,taxable_amount,tax_rate,tax_amount,total,currency,payment_method,gti_reference,receive_status,received_by_user_id,received_at,receive_note FROM sales ORDER BY number DESC`),
     client.query(`SELECT id,number,supplier_id,payment_date,receipt_number,total,notes,is_prepayment FROM payments ORDER BY number DESC`),
     client.query(`SELECT payment_id,purchase_order_id,amount FROM payment_purchase_orders`),
@@ -2886,7 +2923,7 @@ async function getState(client) {
       currentRateTo:x.current_rate_to,
       currentRateActive:x.current_rate_active
     })),
-    orders: orders.rows.map(x=>({id:x.id,number:x.number,op:x.operation_number,clientId:x.client_id,client:cs[x.client_id]?.name||'',supplierId:x.supplier_id,sellerId:x.seller_id,tourId:x.tour_id,customerName:x.client_name,issueDate:x.issue_date,serviceDate:x.service_date,time:x.service_time,place:x.pickup_place||'',dropOff:x.drop_off||'',pax:x.passengers,unitCost:Number(x.unit_cost||0),subtotal:Number(x.subtotal||0),taxRate:Number(x.tax_rate ?? 13),tax:Number(x.tax_amount||0),total:Number(x.total||0),currency:x.currency||'USD',notes:x.notes||'',paymentStatus:x.payment_status||'Pendiente',paymentDate:x.payment_date,paymentReceipt:x.payment_receipt,saleId:x.sale_id,status:x.status||'active',cancellationReason:x.cancellation_reason||'',cancellationNotes:x.cancellation_notes||'',cancelledAt:x.cancelled_at||null,cancelledByUserId:x.cancelled_by_user_id||null,cancelledByUser:usersById[x.cancelled_by_user_id]?.name||'',updatedAt:x.updated_at,updatedByUserId:x.updated_by_user_id||null,updatedByUser:usersById[x.updated_by_user_id]?.name||'',seller:vs[x.seller_id]?.name||'',tour:savedName('order',x.id,x.tour_id)||ts[x.tour_id]?.name||'',items:orderItemsByOrder[x.id]||[]})),
+    orders: orders.rows.map(x=>({customerQuote:x.customer_quote||null,id:x.id,number:x.number,op:x.operation_number,clientId:x.client_id,client:cs[x.client_id]?.name||'',supplierId:x.supplier_id,sellerId:x.seller_id,tourId:x.tour_id,customerName:x.client_name,issueDate:x.issue_date,serviceDate:x.service_date,time:x.service_time,place:x.pickup_place||'',dropOff:x.drop_off||'',pax:x.passengers,unitCost:Number(x.unit_cost||0),subtotal:Number(x.subtotal||0),taxRate:Number(x.tax_rate ?? 13),tax:Number(x.tax_amount||0),total:Number(x.total||0),currency:x.currency||'USD',notes:x.notes||'',paymentStatus:x.payment_status||'Pendiente',paymentDate:x.payment_date,paymentReceipt:x.payment_receipt,saleId:x.sale_id,status:x.status||'active',cancellationReason:x.cancellation_reason||'',cancellationNotes:x.cancellation_notes||'',cancelledAt:x.cancelled_at||null,cancelledByUserId:x.cancelled_by_user_id||null,cancelledByUser:usersById[x.cancelled_by_user_id]?.name||'',updatedAt:x.updated_at,updatedByUserId:x.updated_by_user_id||null,updatedByUser:usersById[x.updated_by_user_id]?.name||'',seller:vs[x.seller_id]?.name||'',tour:savedName('order',x.id,x.tour_id)||ts[x.tour_id]?.name||'',items:orderItemsByOrder[x.id]||[]})),
     sales: sales.rows.map(x=>({id:x.id,number:x.number,op:x.operation_number,orderId:orders.rows.find(o=>o.sale_id===x.id)?.id||null,clientId:x.client_id,customerName:x.client_name,tourId:x.tour_id,tour:savedName('sale',x.id,x.tour_id)||ts[x.tour_id]?.name||'',sellerId:x.seller_id,seller:vs[x.seller_id]?.name||'',serviceDate:x.service_date,pax:x.passengers,unitPrice:Number(x.unit_price||0),discount:Number(x.discount_percent||0),subtotal:Number(x.subtotal||0),discountAmount:Number(x.discount_amount||0),taxableAmount:Number(x.taxable_amount||0),taxRate:Number(x.tax_rate ?? 13),tax:Number(x.tax_amount||0),total:Number(x.total||0),currency:x.currency||'USD',paymentMethod:x.payment_method||'',gtiReference:x.gti_reference||'',receiveStatus:x.receive_status||'Histórico',receivedBy:usersById[x.received_by_user_id]?.name||'',receivedAt:x.received_at,receiveNote:x.receive_note||'',items:saleItemsBySale[x.id]||[]})),
     payments: payments.rows.map(x=>({id:x.id,number:x.number,supplierId:x.supplier_id,date:x.payment_date,receipt:x.receipt_number,total:Number(x.total||0),notes:x.notes||'',prepayment:x.is_prepayment,orderIds:links.rows.filter(l=>l.payment_id===x.id).map(l=>l.purchase_order_id)})),
     users: users.rows.map(x=>({id:x.id,name:x.name,email:x.email,role:x.role,active:x.active})),
@@ -3000,6 +3037,7 @@ async function replaceState(client, db, actorId) {
       if(!tmCorrectionLinesMatch(source,sent)||sale.clientId!==order.client_id||sale.sellerId!==order.seller_id||String(sale.customerName||'').trim()!==String(order.client_name||'').trim()||tmCorrectionDate(sale.serviceDate)!==tmCorrectionDate(order.service_date)||(order.currency||'USD')!=='USD')
         throw tmCorrectionError('Los servicios o datos de la OC cambiaron. Actualice la pantalla antes de facturar.');
       for(let i=0;i<source.length;i++){sent[i].description=source[i].description;sent[i].tour=source[i].description;}
+      tmOCValidateInvoice(order.customer_quote,sale);
       sale.currency='USD';
       newSaleOrders.set(sale.id,linkedOrder.id);
     }
@@ -3490,6 +3528,7 @@ async function startServer() {
     await tmCorrectionPrepareAudit();
     await tmTourRatesReady;
     await tmRatePrepareImport();
+    await tmOCPrepareQuote();
     await reconcileSaleLinks();
 
     app.listen(port, () => {
