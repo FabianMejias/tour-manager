@@ -503,6 +503,7 @@ app.post('/api/purchase-orders', async (req, res) => {
       0
     );
 
+    tmOCMoneyCents(Math.round(finalSubtotal*100));tmOCMoneyCents(Math.round(finalTotal*100));
     const finalTaxRate = Number(d.taxRate ?? 13);
 
     // Compatibilidad con la estructura histórica.
@@ -671,11 +672,12 @@ function tmCorrectionBuild(d,before){
  const lines=raw.map((x,i)=>{
   const q=Number(x.quantity),cost=Number(x.unitCost),price=Number(prices[i]);
   if(!x.tourId||x.unitCost==null||x.unitCost===''||!valid(q,.01,100000)||!valid(cost,0)||!valid(price,.01)||tmCorrectionRound(q)!==q||tmCorrectionRound(cost)!==cost||tmCorrectionRound(price)!==price)throw tmCorrectionError('Cantidad, costo o precio inválido. Use hasta dos decimales.',400);
-  const subtotal=tmCorrectionRound(q*cost),tax=tmCorrectionRound(subtotal*taxRate/100);
-  return {tourId:x.tourId,quantity:q,unitCost:cost,unitPrice:price,costSubtotal:subtotal,costTax:tax,costTotal:tmCorrectionRound(subtotal+tax),saleSubtotal:tmCorrectionRound(q*price),position:i};
+  const v=tmOCCostLine({quantity:q,unitCost:cost},taxRate);
+  return {tourId:x.tourId,quantity:q,unitCost:cost,unitPrice:price,costSubtotal:v.subtotal,costTax:v.taxAmount,costTotal:v.total,saleSubtotal:tmOCMoneyCents(tmOCLineCents(q,price)),position:i};
  });
  const sum=k=>tmCorrectionRound(lines.reduce((a,x)=>a+x[k],0));
- const subtotal=sum('costSubtotal'),tax=sum('costTax'),total=sum('costTotal'),saleSubtotal=sum('saleSubtotal'),discountAmount=tmCorrectionRound(saleSubtotal*discount/100),taxable=tmCorrectionRound(saleSubtotal-discountAmount),saleTaxAmount=tmCorrectionRound(taxable*saleTax/100),saleTotal=tmCorrectionRound(taxable+saleTaxAmount);
+ const subtotal=sum('costSubtotal'),tax=sum('costTax'),total=sum('costTotal');
+ const saleAmounts=tmOCSaleTotals(lines,discount,saleTax),saleSubtotal=saleAmounts.subtotal,discountAmount=saleAmounts.discountAmount,taxable=saleAmounts.taxableAmount,saleTaxAmount=saleAmounts.tax,saleTotal=saleAmounts.total;
  if(before.paid&&(order.supplierId!==before.order.supplier_id||order.currency!==(before.order.currency||'USD')||!tmCorrectionSameMoney(subtotal,before.order.subtotal)||!tmCorrectionSameMoney(tax,before.order.tax_amount)||!tmCorrectionSameMoney(total,before.order.total)))throw tmCorrectionError('La OC ya fue pagada. No puede cambiar proveedor, moneda ni importes del costo hasta conciliar el pago.');
  const reset=sale.receive_status==='Recibido'&&!tmCorrectionSameMoney(saleTotal,sale.total);
  return {reason,order,lines,taxRate,saleTax,discount,subtotal,tax,total,saleSubtotal,discountAmount,taxable,saleTaxAmount,saleTotal,passengers:sum('quantity'),reset};
@@ -837,6 +839,7 @@ app.put('/api/purchase-orders/:id', async (req, res) => {
     // legacy más abajo y NO son convertidas automáticamente.
     // ============================================================
 
+    if(!Array.isArray(d.items)&&(await client.query('SELECT 1 FROM purchase_order_items WHERE purchase_order_id=$1 AND active=TRUE LIMIT 1',[currentOrder.id])).rows.length)throw tmCorrectionError('No se recibió el detalle de servicios. Actualice la pantalla.',409);
     if (Array.isArray(d.items)) {
 
       if (!d.items.length) {
@@ -1158,6 +1161,7 @@ app.put('/api/purchase-orders/:id', async (req, res) => {
       ]);
 
       const quote=tmOCQuote(d,d.items);
+      tmOCMoneyCents(Math.round(subtotal*100));tmOCMoneyCents(Math.round(total*100));
       await tmOCProtectPaid(client,currentOrder,d,{taxRate,subtotal,taxAmount,total});
       await tmOCSaveQuote(client,req.params.id,quote,req.session.user.id);
       r.rows[0].customer_quote=quote;
@@ -2722,7 +2726,7 @@ app.patch('/api/sales/:id', async (req,res) => {
 
     client=await pool.connect();
     await client.query('BEGIN');
-    const existing=await client.query('SELECT id,passengers,total,receive_status,payment_method FROM sales WHERE id=$1 FOR UPDATE',[req.params.id]);
+    const existing=await client.query('SELECT id,passengers,total,receive_status,payment_method,unit_price,subtotal,discount_percent,discount_amount,taxable_amount,tax_rate,tax_amount FROM sales WHERE id=$1 FOR UPDATE',[req.params.id]);
     if(!existing.rows.length){
       await client.query('ROLLBACK');
       return res.status(404).json({error:'Factura no encontrada.'});
@@ -2731,9 +2735,14 @@ app.patch('/api/sales/:id', async (req,res) => {
     const linked=(await client.query('SELECT customer_quote FROM purchase_orders WHERE sale_id=$1 OR operation_number=(SELECT operation_number FROM sales WHERE id=$1)',[sale.id])).rows;
     if(linked.some(x=>x.customer_quote)){
       const previous=(await client.query('SELECT discount_percent,tax_rate,unit_price FROM sales WHERE id=$1',[sale.id])).rows[0];
-      const previousItems=(await client.query('SELECT id,unit_price FROM sale_items WHERE sale_id=$1 AND active=TRUE',[sale.id])).rows;
+      const previousItems=(await client.query('SELECT id,unit_price,subtotal FROM sale_items WHERE sale_id=$1 AND active=TRUE ORDER BY position,created_at,id',[sale.id])).rows;
       const submitted=Array.isArray(d.items)?d.items:[];
-      if(discount!==Number(previous.discount_percent)||taxRate!==Number(previous.tax_rate)||(previousItems.length?(submitted.length!==previousItems.length||previousItems.some(x=>!submitted.some(y=>y.id===x.id&&tmCorrectionSameMoney(y.unitPrice,x.unit_price)))):!tmCorrectionSameMoney(d.unitPrice,previous.unit_price))){await client.query('ROLLBACK');return res.status(409).json({error:'Los importes de esta factura están vinculados a la OC. Utilice Modificar OC facturada para cambios financieros.'});}
+      if(discount!==Number(previous.discount_percent)||taxRate!==Number(previous.tax_rate)||(previousItems.length?(submitted.length!==previousItems.length||previousItems.some(x=>!submitted.some(y=>y.id===x.id&&Number(y.unitPrice)===Number(x.unit_price)))):Number(d.unitPrice)!==Number(previous.unit_price))){await client.query('ROLLBACK');return res.status(409).json({error:'Los importes de esta factura están vinculados a la OC. Utilice Modificar OC facturada para cambios financieros.'});}
+      // With a linked quote, operational payment-method changes cannot recalculate monetary values.
+      const reset=sale.receive_status==='Recibido'&&String(method||'')!==String(sale.payment_method||'');
+      await client.query(`UPDATE sales SET payment_method=$1,receive_status=CASE WHEN $3 THEN 'Pendiente' ELSE receive_status END,received_by_user_id=CASE WHEN $3 THEN NULL ELSE received_by_user_id END,received_at=CASE WHEN $3 THEN NULL ELSE received_at END,receive_note=CASE WHEN $3 THEN NULL ELSE receive_note END WHERE id=$2`,[method||null,sale.id,reset]);
+      await client.query('COMMIT');
+      return res.json({ok:true,sale:{unitPrice:Number(sale.unit_price),subtotal:Number(sale.subtotal),discount:Number(sale.discount_percent),discountAmount:Number(sale.discount_amount),taxableAmount:Number(sale.taxable_amount),taxRate:Number(sale.tax_rate),tax:Number(sale.tax_amount),total:Number(sale.total),paymentMethod:method,...(reset?{receiveStatus:'Pendiente',receivedBy:'',receivedAt:null,receiveNote:''}:{})},items:previousItems.map(x=>({id:x.id,unitPrice:Number(x.unit_price),subtotal:Number(x.subtotal)}))});
     }
     const details=await client.query(`
       SELECT id,quantity,unit_price,position FROM sale_items
@@ -3074,6 +3083,7 @@ async function replaceState(client, db, actorId) {
       for(let i=0;i<source.length;i++){sent[i].description=source[i].description;sent[i].tour=source[i].description;}
       for(const item of sale.items){tmOCScaled(item.quantity,.01,100000,'Cantidad');tmOCScaled(item.unitPrice,.01,100000000,'Precio de venta');}
       tmOCValidateInvoice(order.customer_quote,sale);
+      tmOCSaleTotals(sale.items,Number(sale.discount||0),Number(sale.taxRate||0));
       sale.currency='USD';
       newSaleOrders.set(sale.id,linkedOrder.id);
     }
@@ -3147,6 +3157,7 @@ async function replaceState(client, db, actorId) {
           Math.round(subtotalItems * 100) / 100;
 
         const discountPercent=tmOCScaled(x.discount??0,0,100,'Descuento')/100;
+        if(![0,13].includes(Number(x.taxRate??13)))throw tmCorrectionError('IVA de venta inválido.',400);
 
         const discountAmount=tmOCPercentCents(Math.round(subtotalItems*100),discountPercent)/100;
 
