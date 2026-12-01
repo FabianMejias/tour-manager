@@ -592,7 +592,7 @@ async function tmCorrectionAccess(client,userId,permission){
 }
 async function tmCorrectionFindSale(client,o){
  const r=await client.query("SELECT * FROM sales WHERE id=$1 OR (operation_number=$2 AND $2 IS NOT NULL) ORDER BY id FOR UPDATE",[o.sale_id||null,o.operation_number||null]);
- if(r.rows.length>1||(o.sale_id&&(!r.rows.length||r.rows[0].id!==o.sale_id)))throw tmCorrectionError('La OC tiene vínculos de factura inconsistentes. Requiere revisión administrativa.');
+ if(r.rows.length>1||(o.sale_id&&(!r.rows.length||r.rows[0].id!==o.sale_id))||(r.rows.length&&r.rows[0].operation_number!==o.operation_number))throw tmCorrectionError('La OC tiene vínculos de factura inconsistentes. Requiere revisión administrativa.');
  return r.rows[0]||null;
 }
 async function tmCorrectionSnapshot(client,o,sale){
@@ -614,7 +614,7 @@ function tmCorrectionBuild(d,before){
  const valid=(x,min,max=100000000)=>Number.isFinite(x)&&x>=min&&x<=max;
  const lines=raw.map((x,i)=>{
   const q=Number(x.quantity),cost=Number(x.unitCost),price=Number(prices[i]);
-  if(!x.tourId||!valid(q,.01,100000)||!valid(cost,0)||!valid(price,.01)||tmCorrectionRound(q)!==q||tmCorrectionRound(cost)!==cost||tmCorrectionRound(price)!==price)throw tmCorrectionError('Cantidad, costo o precio inválido. Use hasta dos decimales.',400);
+  if(!x.tourId||x.unitCost==null||x.unitCost===''||!valid(q,.01,100000)||!valid(cost,0)||!valid(price,.01)||tmCorrectionRound(q)!==q||tmCorrectionRound(cost)!==cost||tmCorrectionRound(price)!==price)throw tmCorrectionError('Cantidad, costo o precio inválido. Use hasta dos decimales.',400);
   const subtotal=tmCorrectionRound(q*cost),tax=tmCorrectionRound(subtotal*taxRate/100);
   return {tourId:x.tourId,quantity:q,unitCost:cost,unitPrice:price,costSubtotal:subtotal,costTax:tax,costTotal:tmCorrectionRound(subtotal+tax),saleSubtotal:tmCorrectionRound(q*price),position:i};
  });
@@ -666,6 +666,7 @@ app.put('/api/purchase-orders/:id/correction',async(req,res)=>{
   if(!sale)throw tmCorrectionError('La OC no está facturada.');
   const before=await tmCorrectionSnapshot(c,o,sale),d=req.body||{};
   if(!d.version||d.version!==before.version)throw tmCorrectionError('La OC, factura o estado de pago cambió. Abra nuevamente la corrección.');
+  if(d.confirmed!==true)throw tmCorrectionError('Confirme la revisión de los documentos y GTI.',400);
   const v=tmCorrectionBuild(d,before),x=v.order;
   const names=(await c.query('SELECT id,name FROM tours WHERE id=ANY($1::uuid[])',[v.lines.map(l=>l.tourId)])).rows;
   const map=new Map(names.map(t=>[t.id,t.name]));
@@ -2790,6 +2791,8 @@ app.patch('/api/sales/:id/receive', async (req,res) => {
     return res.status(403).json({error:'No tiene permiso para confirmar dinero recibido.'});
 
   const note=String(req.body?.note||'').trim();
+  const expectedTotal=Number(req.body?.expectedTotal);
+  if(req.body?.expectedTotal==null||!Number.isFinite(expectedTotal))return res.status(409).json({error:'Actualice la pantalla para verificar el importe antes de confirmar.'});
   if(note.length>1000)
     return res.status(400).json({error:'La observación es demasiado extensa.'});
 
@@ -2801,12 +2804,12 @@ app.patch('/api/sales/:id/receive', async (req,res) => {
           received_by_user_id=$1,
           received_at=NOW(),
           receive_note=$2
-      WHERE id=$3 AND receive_status='Pendiente'
+      WHERE id=$3 AND receive_status='Pendiente' AND total=$4
       RETURNING id,number,receive_status,received_at,total,currency
-    `,[req.session.user.id,note||null,req.params.id]);
+    `,[req.session.user.id,note||null,req.params.id,expectedTotal]);
 
     if(!r.rows.length)
-      return res.status(409).json({error:'La factura ya fue recibida o pertenece al historial anterior.'});
+      return res.status(409).json({error:'La factura cambió de importe, ya fue recibida o pertenece al historial anterior. Actualice la pantalla.'});
 
     res.json({ok:true,sale:r.rows[0]});
   } catch(e) {
