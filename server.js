@@ -2959,7 +2959,7 @@ async function getState(client) {
   };
 }
 
-async function replaceState(client, db) {
+async function replaceState(client, db, actorId) {
   await client.query('BEGIN');
   try {
     // IMPORTANTE:
@@ -3030,77 +3030,39 @@ async function replaceState(client, db) {
 
     const incomingSales = db.sales || [];
     const existingSaleIds = new Set();
-
-    if (incomingSales.length) {
-
-      const incomingSaleIds = incomingSales
-        .map(x => x.id)
-        .filter(Boolean);
-
-      if (incomingSaleIds.length) {
-
-        const existingSales = await client.query(
-          `
-            SELECT id
-            FROM sales
-            WHERE id = ANY($1::uuid[])
-          `,
-          [incomingSaleIds]
-        );
-
-        for (const row of existingSales.rows) {
-          existingSaleIds.add(row.id);
-        }
-
+    const newSaleOrders = new Map();
+    const incomingSaleIds = incomingSales.map(x=>x.id).filter(Boolean);
+    if (incomingSaleIds.length) {
+      const existingSales = await client.query('SELECT id FROM sales WHERE id=ANY($1::uuid[])',[incomingSaleIds]);
+      for (const row of existingSales.rows) existingSaleIds.add(row.id);
+    }
+    const newSales = incomingSales.filter(x=>x.id&&!existingSaleIds.has(x.id));
+    if (newSales.length) {
+      const access=await client.query(`
+        SELECT u.role,u.active,EXISTS(
+          SELECT 1 FROM user_permissions p
+          WHERE p.user_id=u.id AND p.permission='sales.create' AND p.allowed=true
+        ) AS can_create FROM users u WHERE u.id=$1
+      `,[actorId]);
+      const user=access.rows[0];
+      if(!user?.active||(user.role!=='admin'&&!user.can_create)){
+        const err=new Error('No tiene permiso para generar facturas de Tours.');err.httpStatus=403;throw err;
       }
-
-      const newSales = incomingSales.filter(
-        x => x.id && !existingSaleIds.has(x.id)
-      );
-
-      for (const sale of newSales) {
-
-        const linkedOrder = (db.orders || []).find(
-          o =>
-            o.id === sale.orderId ||
-            (
-              o.saleId === sale.id &&
-              sale.id
-            )
-        );
-
-        if (!linkedOrder?.id) {
-          continue;
-        }
-
-        const orderCheck = await client.query(
-          `
-            SELECT
-              id,
-              number,
-              COALESCE(status, 'active') AS status
-            FROM purchase_orders
-            WHERE id=$1
-          `,
-          [linkedOrder.id]
-        );
-
-        if (
-          orderCheck.rows.length &&
-          orderCheck.rows[0].status === 'cancelled'
-        ) {
-          const err = new Error(
-            'No se puede generar una factura para la OC ' +
-            orderCheck.rows[0].number +
-            ' porque se encuentra cancelada.'
-          );
-
-          err.code = 'OC_CANCELLED';
-          throw err;
-        }
-
+    }
+    for (const sale of newSales) {
+      const linkedOrder=(db.orders||[]).find(o=>o.id===sale.orderId||o.saleId===sale.id);
+      if(!linkedOrder?.id){const err=new Error('La factura requiere una OC existente.');err.httpStatus=409;throw err;}
+      const orderCheck=await client.query(`
+        SELECT id,number,operation_number,sale_id,COALESCE(status,'active') AS status
+        FROM purchase_orders WHERE id=$1 FOR UPDATE
+      `,[linkedOrder.id]);
+      const order=orderCheck.rows[0];
+      if(!order||order.status==='cancelled'||order.sale_id||order.operation_number!==sale.op||
+          [...newSaleOrders.values()].includes(linkedOrder.id)){
+        const err=new Error('La OC no existe, está cancelada, ya tiene factura o no coincide con la operación. Actualice la pantalla.');
+        err.httpStatus=409;throw err;
       }
-
+      newSaleOrders.set(sale.id,linkedOrder.id);
     }
 
     for (const x of incomingSales) {
@@ -3455,56 +3417,17 @@ async function replaceState(client, db) {
 
     }
 
-    for (const x of (db.orders || [])) {
-      await client.query(`
-        INSERT INTO purchase_orders(
-          id,number,operation_number,client_id,supplier_id,seller_id,tour_id,
-          client_name,issue_date,service_date,service_time,pickup_place,drop_off,
-          passengers,unit_cost,subtotal,tax_rate,tax_amount,total,currency,
-          notes,payment_status,payment_date,payment_receipt,sale_id,
-          status,cancellation_reason,cancellation_notes,cancelled_at,cancelled_by_user_id
-        )
-        VALUES(
-          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,
-          $14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,
-          $26,$27,$28,$29,$30
-        )
-        ON CONFLICT(id) DO UPDATE SET
-          client_id=EXCLUDED.client_id,
-          supplier_id=EXCLUDED.supplier_id,
-          seller_id=EXCLUDED.seller_id,
-          tour_id=EXCLUDED.tour_id,
-          client_name=EXCLUDED.client_name,
-          issue_date=EXCLUDED.issue_date,
-          service_date=EXCLUDED.service_date,
-          service_time=EXCLUDED.service_time,
-          pickup_place=EXCLUDED.pickup_place,
-          drop_off=EXCLUDED.drop_off,
-          passengers=EXCLUDED.passengers,
-          unit_cost=EXCLUDED.unit_cost,
-          subtotal=EXCLUDED.subtotal,
-          tax_rate=EXCLUDED.tax_rate,
-          tax_amount=EXCLUDED.tax_amount,
-          total=EXCLUDED.total,
-          currency=EXCLUDED.currency,
-          notes=EXCLUDED.notes,
-          payment_status=CASE WHEN purchase_orders.payment_status='Pagado' THEN 'Pagado' ELSE EXCLUDED.payment_status END,
-          payment_date=CASE WHEN purchase_orders.payment_status='Pagado' THEN purchase_orders.payment_date ELSE EXCLUDED.payment_date END,
-          payment_receipt=CASE WHEN purchase_orders.payment_status='Pagado' THEN purchase_orders.payment_receipt ELSE EXCLUDED.payment_receipt END,
-          sale_id=COALESCE(purchase_orders.sale_id, EXCLUDED.sale_id)
-      `,[
-        x.id,x.number,x.op,x.clientId,x.supplierId,x.sellerId,x.tourId,
-        x.customerName,x.issueDate,x.serviceDate,x.time||null,x.place||null,x.dropOff||null,
-        x.pax||1,Number(x.unitCost||0),Number(x.subtotal||0),
-        Number(x.taxRate ?? 13),Number(x.tax||0),Number(x.total||0),
-        x.currency||'USD',x.notes||null,x.paymentStatus||'Pendiente',
-        x.paymentDate||null,x.paymentReceipt||null,x.saleId||null,
-        x.status||null,
-        x.cancellationReason||null,
-        x.cancellationNotes||null,
-        x.cancelledAt||null,
-        x.cancelledByUserId||null
-      ]);
+    // Las OC solo se crean, editan, cancelan o eliminan por sus rutas protegidas.
+    // El estado general únicamente vincula una factura nueva, validada y bloqueada arriba.
+    for (const [saleId,orderId] of newSaleOrders) {
+      const link=await client.query(`
+        UPDATE purchase_orders SET sale_id=$1
+        WHERE id=$2 AND sale_id IS NULL AND COALESCE(status,'active')='active'
+      `,[saleId,orderId]);
+      if(link.rowCount!==1){
+        const err=new Error('No se pudo vincular la factura a la OC. Actualice la pantalla.');
+        err.httpStatus=409;throw err;
+      }
     }
 
     for (const x of (db.payments || [])) {
@@ -3588,8 +3511,8 @@ app.get('/api/state', async (req,res)=>{
 app.put('/api/state', async (req,res)=>{
   if(!req.session.user) return res.status(401).json({error:'No autenticado.'});
   const client=await pool.connect();
-  try { await replaceState(client,req.body||{}); res.json({ok:true}); }
-  catch(e){ console.error(e); res.status(500).json({ok:false,error:e.message}); }
+  try { await replaceState(client,req.body||{},req.session.user.id); res.json({ok:true}); }
+  catch(e){ console.error(e); res.status(e.httpStatus||500).json({ok:false,error:e.message}); }
   finally{client.release();}
 });
 
