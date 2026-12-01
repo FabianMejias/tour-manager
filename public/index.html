@@ -1440,6 +1440,7 @@ function render(){
  $('nav').innerHTML=VIEWS.map(v=>`<button class="${view===v[0]?'active':''}" onclick="go('${v[0]}')">${v[1]}</button>`).join('') + otherSalesButton + (tmCan('users.view') ? `<button onclick="go('users')" class="${view==='users'?'active':''}">Usuarios</button>` : '') + `<button onclick="tmLogout()" style="margin-left:auto">Salir (${TM_AUTH?.user?.name||''})</button>`;
  $('app').innerHTML=view==='users'?'':view==='otherSales'?otherSales():view==='dashboard'?dashboard():view==='orders'?orders():view==='payments'?payments():view==='sales'?sales():view==='reports'?reports():view==='clients'?clients():view==='tours'?tours():view==='suppliers'?suppliers():sellers();
  if(view==='users'){ $('app').innerHTML=''; window.TourManagerUsers?.show(); } else { window.TourManagerUsers?.hide(); }
+ if(view==='orders')filterOrderRows(false);
  if(view==='payments')renderPayments();
  if(view==='reports')renderReports();
  if(view==='otherSales')renderOtherSales();
@@ -1843,84 +1844,72 @@ function tmOrderPassengerTotal(o){
 }
 
 
-function filterOrderRows(){
 
-  const input=$('tmOrderSearch');
-  const supplierSelect=$('tmOrderSupplier');
-  const statusSelect=$('tmOrderStatus');
-  const billingSelect=$('tmOrderBilling');
-
-  const q=tmOrderSearchText(input?.value||'');
-  const sf=supplierSelect?.value||'';
-  const status=statusSelect?.value||'active';
-  const billing=billingSelect?.value||'all';
-
-  window.orderQ=input?.value||'';
-  window.orderSupplier=sf;
-  window.orderStatus=status;
-  window.orderBilling=billing;
-
-  let visible=0;
-
-  document.querySelectorAll('.tm-oc-row').forEach(row=>{
-
-    const rowStatus=row.dataset.status||'active';
-    const rowBilling=row.dataset.billing||'pending';
-
-    const searchOK=
-      !q ||
-      tmOrderSearchText(
-        row.dataset.search||''
-      ).includes(q);
-
-    const supplierOK=
-      !sf ||
-      row.dataset.supplier===sf;
-
-    const statusOK=
-      status==='all' ||
-      (
-        status==='active' &&
-        rowStatus!=='cancelled'
-      ) ||
-      (
-        status==='cancelled' &&
-        rowStatus==='cancelled'
-      );
-
-    const billingOK=
-      billing==='all' ||
-      rowBilling===billing;
-
-    const show=
-      searchOK &&
-      supplierOK &&
-      statusOK &&
-      billingOK;
-
-    row.style.display=show?'':'none';
-
-    if(show)visible++;
-
-  });
-
-  const counter=$('tmOrderCounter');
-
-  if(counter){
-    counter.textContent=
-      visible+' '+(visible===1?'orden':'órdenes');
-  }
-
-  const empty=$('tmOrderEmptyFiltered');
-
-  if(empty){
-    empty.style.display=
-      visible ? 'none' : 'block';
-  }
-
+const TM_OC_PAGE_SIZE=50;
+function tmOrderDateBounds(mode,today){
+ const [y,m,d]=today.split('-').map(Number);
+ const tomorrow=new Date(Date.UTC(y,m-1,d+1)).toISOString().slice(0,10);
+ if(mode==='today')return {from:today,to:today};
+ if(mode==='tomorrow')return {from:tomorrow,to:tomorrow};
+ if(mode==='future')return {from:tomorrow,to:''};
+ return {from:'',to:''};
+}
+function tmOrderQuick(mode){
+ if(mode==='pending'){
+   $('tmOrderBilling').value='pending';
+   $('tmOrderStatus').value='active';
+ }else if(mode==='all'){
+   $('tmOrderSearch').value='';$('tmOrderSupplier').value='';$('tmOrderStatus').value='all';$('tmOrderBilling').value='all';
+   $('tmOrderDateFrom').value='';$('tmOrderDateTo').value='';
+ }else{
+   const r=tmOrderDateBounds(mode,tmPayPendingDate());
+   $('tmOrderDateFrom').value=r.from;$('tmOrderDateTo').value=r.to;
+ }
+ filterOrderRows();
+}
+function tmOrderGoPage(page){window.orderPage=page;filterOrderRows(false);}
+function tmOrderMatches(row,f){
+ const terms=tmOrderSearchText(f.q).split(/\s+/).filter(Boolean);
+ const text=tmOrderSearchText(row.search||'');
+ return (!f.sf||row.supplier===f.sf)&&
+   (f.status==='all'||(f.status==='active'&&row.status!=='cancelled')||(f.status==='cancelled'&&row.status==='cancelled'))&&
+   (f.billing==='all'||row.billing===f.billing)&&
+   (!f.from||row.date>=f.from)&&(!f.to||row.date<=f.to)&&
+   terms.every(term=>text.includes(term));
+}
+function filterOrderRows(resetPage=true){
+ const input=$('tmOrderSearch');if(!input)return;
+ const sf=$('tmOrderSupplier').value,status=$('tmOrderStatus').value,billing=$('tmOrderBilling').value;
+ const from=$('tmOrderDateFrom').value,to=$('tmOrderDateTo').value,q=input.value;
+ Object.assign(window,{orderQ:q,orderSupplier:sf,orderStatus:status,orderBilling:billing,orderDateFrom:from,orderDateTo:to});
+ if(resetPage)window.orderPage=1;
+ const invalid=from&&to&&from>to;
+ const rows=[...document.querySelectorAll('.tm-oc-row')];
+ const matching=invalid?[]:rows.filter(r=>tmOrderMatches(r.dataset,{q,sf,status,billing,from,to}));
+ const pages=Math.max(1,Math.ceil(matching.length/TM_OC_PAGE_SIZE));
+ const page=window.orderPage=Math.min(pages,Math.max(1,Number(window.orderPage)||1));
+ const start=(page-1)*TM_OC_PAGE_SIZE;
+ const shown=new Set(matching.slice(start,start+TM_OC_PAGE_SIZE));
+ for(const row of rows){row.style.display=shown.has(row)?'':'none';if(!shown.has(row)){const detail=row.querySelector('.tm-oc-actions details');if(detail)detail.open=false;}}
+ const counter=$('tmOrderCounter');if(counter)counter.textContent=matching.length+' '+(matching.length===1?'orden':'órdenes')+' · 50 por página';
+ const empty=$('tmOrderEmptyFiltered');
+ if(empty){empty.style.display=matching.length?'none':'block';empty.textContent=invalid?'La fecha desde no puede ser posterior a la fecha hasta.':'No se encontraron órdenes con estos filtros.';}
+ const pager=$('tmOrderPagination');
+ if(pager){
+ const buttons=[];
+ for(let i=Math.max(1,page-2);i<=Math.min(pages,page+2);i++)buttons.push(`<button type="button" class="${i===page?'primary':'secondary'}" ${i===page?'aria-current="page"':''} onclick="tmOrderGoPage(${i})">${i}</button>`);
+ pager.innerHTML=matching.length?`<small>Mostrando ${start+1}–${Math.min(start+TM_OC_PAGE_SIZE,matching.length)} de ${matching.length} órdenes</small><div><button class="secondary" ${page===1?'disabled':''} onclick="tmOrderGoPage(${page-1})">Anterior</button>${buttons.join('')}<button class="secondary" ${page===pages?'disabled':''} onclick="tmOrderGoPage(${page+1})">Siguiente</button></div>`:'';
+ }
+ const today=tmPayPendingDate();
+ document.querySelectorAll('.tm-oc-quick [data-oc-quick]').forEach(btn=>{
+ const mode=btn.dataset.ocQuick,bounds=tmOrderDateBounds(mode,today);
+ const active=mode==='pending'?billing==='pending'&&status==='active':mode==='all'?(!from&&!to&&!q&&!sf&&status==='all'&&billing==='all'):from===bounds.from&&to===bounds.to;
+ btn.classList.toggle('primary',active);btn.classList.toggle('secondary',!active);btn.setAttribute('aria-pressed',String(active));
+ });
 }
 
 function cancelOrderForm(id){
+ if(!tmCan('purchase_orders.edit'))return alert('No tiene permiso para realizar esta acción.');
   const o=db.orders.find(x=>x.id===id);
 
   if(!o)return;
@@ -1985,6 +1974,7 @@ function cancelOrderForm(id){
 }
 
 async function cancelOrder(id){
+ if(!tmCan('purchase_orders.edit'))return alert('No tiene permiso para realizar esta acción.');
   const reason=$('tmCancelReason')?.value||'';
   const notes=$('tmCancelNotes')?.value?.trim()||'';
 
@@ -2037,6 +2027,7 @@ async function cancelOrder(id){
 }
 
 async function reactivateOrder(id){
+ if(!tmCan('purchase_orders.edit'))return alert('No tiene permiso para realizar esta acción.');
   const o=db.orders.find(x=>x.id===id);
 
   if(!o)return;
@@ -2072,6 +2063,7 @@ async function reactivateOrder(id){
 }
 
 async function deleteOrder(id){
+ if(!tmCan('purchase_orders.delete'))return alert('No tiene permiso para realizar esta acción.');
   const o=db.orders.find(x=>x.id===id);
 
   if(!o)return;
@@ -2496,6 +2488,26 @@ function orders(){
       }
     }
 
+    .tm-oc-page{gap:12px}
+    .tm-oc-filter-card{padding:12px 14px}
+    .tm-oc-filter-grid{grid-template-columns:minmax(240px,1.5fr) minmax(160px,1fr) minmax(120px,.7fr) minmax(145px,.8fr);gap:10px}
+    .tm-oc-filter-grid input,.tm-oc-filter-grid select,.tm-oc-extra-filters input{height:36px;box-sizing:border-box;width:100%;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font-size:13px}
+    .tm-oc-extra-filters{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-top:10px}
+    .tm-oc-extra-filters label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#64748b}
+    .tm-oc-extra-filters input{padding:5px 8px;width:140px}
+    .tm-oc-quick{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+    .tm-oc-quick button,.tm-oc-pagination button{font-size:12px;padding:7px 9px}
+    .tm-oc-result-count{margin-left:auto;min-height:32px}
+    .tm-oc-table th{padding:9px 10px}
+    .tm-oc-table td{padding:8px 10px}
+    .tm-oc-status-column{gap:3px}
+    .tm-oc-pill{padding:3px 7px}
+    .tm-oc-service-info{white-space:normal}
+    .tm-oc-pagination{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;color:#64748b;border-top:1px solid #e2e8f0}
+    .tm-oc-pagination>div{display:flex;gap:5px;flex-wrap:wrap}
+    .tm-oc-pagination button:disabled{opacity:.45;cursor:not-allowed}
+    @media(max-width:900px){.tm-oc-filter-grid{grid-template-columns:1fr 1fr}}
+    @media(max-width:500px){.tm-oc-filter-grid{grid-template-columns:1fr}}
   </style>
 
   <div class="tm-oc-page">
@@ -2633,15 +2645,19 @@ function orders(){
 
         </div>
 
-        <div
-          id="tmOrderCounter"
-          class="tm-oc-result-count">
-
-          ${visibleCount}
-          ${visibleCount===1?'orden':'órdenes'}
-
+      </div>
+      <div class="tm-oc-extra-filters">
+        <label>Servicio desde<input id="tmOrderDateFrom" type="date" value="${esc(window.orderDateFrom||'')}" onchange="filterOrderRows()"></label>
+        <label>Servicio hasta<input id="tmOrderDateTo" type="date" value="${esc(window.orderDateTo||'')}" onchange="filterOrderRows()"></label>
+        <div class="tm-oc-quick">
+          <button data-oc-quick="today" onclick="tmOrderQuick('today')">Hoy</button>
+          <button data-oc-quick="tomorrow" onclick="tmOrderQuick('tomorrow')">Mañana</button>
+          <button data-oc-quick="future" onclick="tmOrderQuick('future')">Servicios futuros</button>
+          <button data-oc-quick="pending" onclick="tmOrderQuick('pending')">Sin facturar</button>
+          <button data-oc-quick="all" onclick="tmOrderQuick('all')">Todas las órdenes</button>
+          <button class="secondary" onclick="tmOrderQuick('dates')">Quitar fechas</button>
         </div>
-
+        <div id="tmOrderCounter" class="tm-oc-result-count">${visibleCount} órdenes</div>
       </div>
 
     </div>
@@ -2657,7 +2673,7 @@ function orders(){
 
               <thead>
                 <tr>
-                  <th>OC / Operación</th>
+                  <th>OC</th>
                   <th>Cliente</th>
                   <th>Servicio</th>
                   <th>Proveedor</th>
@@ -2683,8 +2699,8 @@ function orders(){
                     tmOrderPassengerTotal(o);
 
                     const searchText=tmOrderSearchText([
-                      o.number,
-                      o.op,
+                      o.number,tmCompactNumber(o.number),
+                      o.op,tmCompactNumber(o.op),
                       o.customerName,
                       o.client,                      tmOrderServiceNames(o),
                       supplier(o.supplierId),
@@ -2699,17 +2715,14 @@ function orders(){
                         data-search="${esc(searchText)}"
                         data-supplier="${esc(o.supplierId||'')}"
                         data-status="${esc(status)}"
+                        data-date="${esc(dateOnly(o.serviceDate))}"
                         data-billing="${cancelled?'na':(o.saleId?'invoiced':'pending')}"
                         style="${initiallyVisible?'':'display:none'}">
 
                         <td>
 
-                          <div class="tm-oc-number">
-                            ${esc(o.number)}
-                          </div>
-
-                          <div class="tm-oc-operation">
-                            ${esc(o.op||'')}
+                          <div class="tm-oc-number" title="${esc(o.number)}">
+                            ${esc(tmCompactNumber(o.number))}
                           </div>
 
                         </td>
@@ -2781,7 +2794,7 @@ function orders(){
                           </div>
 
                           <div class="tm-oc-sub">
-                            ${esc(o.currency||'USD')}
+                            USD
                           </div>
 
                         </td>
@@ -2822,7 +2835,7 @@ function orders(){
                                   ${
                                     o.paymentStatus==='Pagado'
                                     ? '✓ Pagado'
-                                    : 'Pendiente'
+                                    : 'Pendiente pago'
                                   }
 
                                 </span>
@@ -2925,7 +2938,7 @@ function orders(){
                                     </button>
                                   `
                                   : (
-                                      !cancelled
+                                      !cancelled && tmCan('sales.create')
                                       ? `
                                         <button
                                           class="tm-action-primary"
@@ -2992,6 +3005,8 @@ function orders(){
             </table>
 
           </div>
+
+          <div id="tmOrderPagination" class="tm-oc-pagination"></div>
 
           <div
             id="tmOrderEmptyFiltered"
@@ -3136,6 +3151,7 @@ function timeTo24(){
 }
 
 function orderForm(id=null){
+ if(!tmCan(id?'purchase_orders.edit':'purchase_orders.create'))return alert('No tiene permiso para realizar esta acción.');
 
   if(
     !db.clients.length ||
@@ -5687,6 +5703,7 @@ async function createOrder(){
 }
 
 async function saveOrder(id){
+ if(!tmCan('purchase_orders.edit'))return alert('No tiene permiso para realizar esta acción.');
  const o=db.orders.find(x=>x.id===id);
  const d=orderData();
 
@@ -7853,6 +7870,7 @@ function saleCalc(){
 
 
 async function createSale(orderId){
+ if(!tmCan('sales.create'))return alert('No tiene permiso para realizar esta acción.');
 
   const o=db.orders.find(
     x=>x.id===orderId
