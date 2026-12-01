@@ -4730,7 +4730,7 @@ function orderForm(id=null){
               </div>
 
               ${window.tmLegacyOrderEdit?`<div class="field"><label>Venta unitaria USD</label><input id="ocLegacySale" type="number" min=".01" step=".01" value="${esc(o?.customerQuote?.lines?.[0]?.unitPrice??'')}" oninput="orderCalc()"></div>`:''}
-              <label style="display:block;margin:12px 0"><input id="ocSaleTaxApply" type="checkbox" ${o?.customerQuote?.taxRate===0?'':'checked'} onchange="orderCalc()"> Aplicar IVA 13% a venta</label>
+              <label style="display:block;margin:12px 0"><input id="ocSaleTaxApply" type="checkbox" ${o?.customerQuote?.taxRate===0?'':'checked'} onchange="orderCalc()"> Aplicar IVA 13% a venta</label><div class="field" style="margin-top:10px"><label>Descuento cliente (%)</label><input id="ocSaleDiscount" type="number" min="0" max="100" step=".01" value="${Number(o?.customerQuote?.discount||0)}" oninput="orderCalc()"></div>
               <div
                 class="field tm-oc-notes"
                 style="margin-top:14px">
@@ -4804,7 +4804,7 @@ function orderForm(id=null){
 
             </div>
 
-            <div style="border-top:1px solid #dbe5ec;margin-top:12px;padding-top:12px"><b>Venta al cliente</b><div class="tm-oc-summary-line"><span>Subtotal</span><b id="ocSaleSub">—</b></div><div class="tm-oc-summary-line"><span>IVA</span><b id="ocSaleTax">—</b></div><div class="tm-oc-summary-line"><span>Total cliente</span><b id="ocSaleTotal">—</b></div><div class="tm-oc-summary-line"><span>Utilidad estimada sin IVA</span><b id="ocProfit">—</b></div></div>
+            <div style="border-top:1px solid #dbe5ec;margin-top:12px;padding-top:12px"><b>Venta al cliente</b><div class="tm-oc-summary-line"><span>Subtotal</span><b id="ocSaleSub">—</b></div><div class="tm-oc-summary-line"><span>Descuento</span><b id="ocSaleDiscountAmount">—</b></div><div class="tm-oc-summary-line"><span>IVA</span><b id="ocSaleTax">—</b></div><div class="tm-oc-summary-line"><span>Total cliente</span><b id="ocSaleTotal">—</b></div><div class="tm-oc-summary-line"><span>Utilidad estimada sin IVA</span><b id="ocProfit">—</b></div></div>
             <div class="tm-oc-summary-note">
               ${
                 o
@@ -5497,110 +5497,36 @@ async function orderCostFromTour(){
 }
 
 
+
+function tmOCLineCents(q,p){return Number((BigInt(Math.round(Number(q)*100))*BigInt(Math.round(Number(p)*100))+50n)/100n);}
+function tmOCPercentCents(c,p){return Number((BigInt(c)*BigInt(Math.round(Number(p)*100))+5000n)/10000n);}
+function tmOCSaleTotals(lines,discount,taxRate){
+ const cents=lines.reduce((a,x)=>a+tmOCLineCents(x.quantity,x.unitPrice),0),disc=tmOCPercentCents(cents,discount),taxable=cents-disc,tax=tmOCPercentCents(taxable,taxRate);
+ return {subtotal:cents/100,discountAmount:disc/100,taxableAmount:taxable/100,tax:tax/100,total:(taxable+tax)/100};
+}
+function tmOCCostTotals(lines,taxRate){
+ let sub=0,tax=0;
+ for(const x of lines){const c=tmOCLineCents(x.quantity,x.unitCost);sub+=c;tax+=tmOCPercentCents(c,taxRate);}
+ return {subtotal:sub/100,tax:tax/100,total:(sub+tax)/100};
+}
+function tmOCValidNumber(v,min,max){return v!=null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=min&&Number(v)<=max&&Math.abs(Number(v)*100-Math.round(Number(v)*100))<1e-5;}
+function tmOCFormAmounts(){
+ const rows=[...document.querySelectorAll('#ocItems [data-oc-item-row]')];
+ const pairs=window.tmLegacyOrderEdit?[[$('ocLegacySale')?.value,$('ocPax')?.value,$('ocCost')?.value]]:rows.map(r=>[r.querySelector('.oc-item-sale')?.value,r.querySelector('.oc-item-qty')?.value,r.querySelector('.oc-item-cost')?.value]);
+ const lines=pairs.map(x=>({unitPrice:Number(x[0]||0),quantity:Number(x[1]||0),unitCost:Number(x[2]||0)}));
+ const costValid=pairs.length>0&&pairs.every(x=>tmOCValidNumber(x[1],.01,100000)&&tmOCValidNumber(x[2],0,100000000));
+ const discount=$('ocSaleDiscount')?.value??'0';
+ const saleValid=costValid&&pairs.every(x=>tmOCValidNumber(x[0],.01,100000000))&&tmOCValidNumber(discount,0,100);
+ return {rows,lines,costValid,saleValid,cost:costValid?tmOCCostTotals(lines,$('ocTaxApply')?.checked===false?0:13):null,sale:saleValid?tmOCSaleTotals(lines,Number(discount),$('ocSaleTaxApply')?.checked?13:0):null};
+}
 function orderCalc(){
-  tmOCSaleCalc();
-
-  // Edición histórica.
-  if(window.tmLegacyOrderEdit===true){
-
-    const base=
-      (+$('ocPax')?.value||0) *
-      (+$('ocCost')?.value||0);
-
-    const x=calc(
-      base,
-      $('ocTaxApply')?.checked!==false
-    );
-
-    if($('ocSub')){
-      $('ocSub').textContent=
-        money(x.subtotal);
-    }
-
-    if($('ocTax')){
-      $('ocTax').textContent=
-        money(x.tax);
-    }
-
-    if($('ocTotal')){
-      $('ocTotal').textContent=
-        money(x.total);
-    }
-
-    return;
-  }
-
-  let subtotal=0;
-
-  const rows=[
-    ...document.querySelectorAll(
-      '#ocItems [data-oc-item-row]'
-    )
-  ];
-
-  for(const row of rows){
-
-    const qty=
-      Number(
-        row.querySelector(
-          '.oc-item-qty'
-        )?.value||0
-      );
-
-    const cost=
-      Number(
-        row.querySelector(
-          '.oc-item-cost'
-        )?.value||0
-      );
-
-    const lineSubtotal=
-      qty*cost;
-
-    subtotal+=lineSubtotal;
-
-    const totalEl=
-      row.querySelector(
-        '.oc-item-total'
-      );
-
-    if(totalEl){
-      totalEl.textContent=
-        money(lineSubtotal);
-    }
-  }
-
-  const x=calc(
-    subtotal,
-    $('ocTaxApply')?.checked!==false
-  );
-
-  if($('ocSub')){
-    $('ocSub').textContent=
-      money(x.subtotal);
-  }
-
-  if($('ocTax')){
-    $('ocTax').textContent=
-      money(x.tax);
-  }
-
-  if($('ocTotal')){
-    $('ocTotal').textContent=
-      money(x.total);
-  }
+ const a=tmOCFormAmounts();
+ a.rows.forEach((r,i)=>{const target=r.querySelector('.oc-item-total');if(target)target.textContent=a.costValid?money(tmOCLineCents(a.lines[i].quantity,a.lines[i].unitCost)/100):'—';});
+ const c=a.cost,s=a.sale;
+ const fields={ocSub:c?.subtotal,ocTax:c?.tax,ocTotal:c?.total,ocSaleSub:s?.subtotal,ocSaleDiscountAmount:s?.discountAmount,ocSaleTax:s?.tax,ocSaleTotal:s?.total,ocProfit:s&&c?(Math.round(s.taxableAmount*100)-Math.round(c.subtotal*100))/100:null};
+ for(const [id,v] of Object.entries(fields))if($(id))$(id).textContent=v==null?'—':money(v);
 }
 
-
-
-function tmOCSaleCalc(){
- const fields=[...document.querySelectorAll('#ocItems [data-oc-item-row]')];
- const pairs=window.tmLegacyOrderEdit?[[$('ocLegacySale')?.value,$('ocPax')?.value,$('ocCost')?.value]]:fields.map(r=>[r.querySelector('.oc-item-sale')?.value,r.querySelector('.oc-item-qty')?.value,r.querySelector('.oc-item-cost')?.value]);
- const valid=pairs.length&&pairs.every(x=>x.every(v=>v!=null&&v!==''&&Number.isFinite(Number(v)))&&Number(x[0])>0&&Number(x[1])>0&&Number(x[2])>=0);
- const round=n=>Math.round((n+Number.EPSILON)*100)/100;
- const sub=round(pairs.reduce((a,x)=>a+Number(x[0]||0)*Number(x[1]||0),0)),cost=round(pairs.reduce((a,x)=>a+Number(x[2]||0)*Number(x[1]||0),0)),tax=$('ocSaleTaxApply')?.checked?round(sub*.13):0;
- for(const [id,v] of [['ocSaleSub',sub],['ocSaleTax',tax],['ocSaleTotal',round(sub+tax)],['ocProfit',round(sub-cost)]])if($(id))$(id).textContent=valid?money(v):'—';
-}
 function tmOCCustomerCopy(o){
  if(!o||(o.status||'active')==='cancelled')throw Error('La OC está cancelada o no existe.');
  const source=tmOrderItems(o).length?tmOrderItems(o):[{tourId:o.tourId,quantity:o.pax,description:o.tour}];
@@ -5616,10 +5542,10 @@ function tmOCCustomerCopy(o){
   subtotal=Number(sale.subtotal);tax=Number(sale.tax);total=Number(sale.total);taxRate=Number(sale.taxRate);discount=Number(sale.discountAmount||0);
  }else{
   if(!quote||!match(quote.lines||[]))throw Error('No hay precio de venta guardado. Edite la OC y registre el precio pactado antes de imprimir.');
-  lines=quote.lines;taxRate=quote.taxRate;subtotal=Math.round(lines.reduce((a,x)=>a+Number(x.quantity)*Number(x.unitPrice),0)*100)/100;discount=Math.round(subtotal*Number(quote.discount||0))/100;tax=Math.round((subtotal-discount)*taxRate)/100;total=Math.round((subtotal-discount+tax)*100)/100;
+  lines=quote.lines;taxRate=quote.taxRate;const v=tmOCSaleTotals(lines,quote.discount||0,taxRate);subtotal=v.subtotal;discount=v.discountAmount;tax=v.tax;total=v.total;
  }
  if(![subtotal,tax,total,discount].every(Number.isFinite)||lines.some(x=>!Number.isFinite(Number(x.unitPrice))||Number(x.unitPrice)<=0))throw Error('Importes incompletos. Revise con Contabilidad.');
- return {...o,notes:'',unitCost:Number(lines[0].unitPrice),items:source.map((x,i)=>({...x,unitCost:Number(lines[i].unitPrice),subtotal:Math.round(Number(x.quantity)*Number(lines[i].unitPrice)*100)/100})),subtotal,tax,total,taxRate,customerDiscount:discount};
+ return {...o,notes:'',unitCost:Number(lines[0].unitPrice),items:source.map((x,i)=>({...x,unitCost:Number(lines[i].unitPrice),subtotal:tmOCLineCents(x.quantity,lines[i].unitPrice)/100})),subtotal,tax,total,taxRate,customerDiscount:discount};
 }
 function previewOrderCustomer(id){
  const o=db.orders.find(x=>x.id===id);
@@ -5662,23 +5588,21 @@ function orderData(){
 
   const applyTax=
     $('ocTaxApply')?.checked!==false;
+  const amounts=tmOCFormAmounts();
+  if(!amounts.saleValid||!amounts.costValid){alert('Revise cantidades, venta, costo y descuento. Use hasta dos decimales.');return;}
 
   // ========================================================
   // EDICION HISTORICA
   // ========================================================
 
   if(window.tmLegacyOrderEdit===true){
-    if(!$('ocLegacySale')?.value||!$('ocCost')?.value){alert('Complete venta y costo pactados.');return;}
+    if(!tmOCFormAmounts().saleValid){alert('Revise cantidades, venta, costo y descuento. Use hasta dos decimales.');return;}
     const t=
       db.tours.find(
         x=>x.id===$('ocTour').value
       );
 
-    const x=calc(
-      (+$('ocPax').value||0) *
-      (+$('ocCost').value||0),
-      applyTax
-    );
+    const x=amounts.cost;
 
     return {
       clientId:c.id,
@@ -5698,6 +5622,7 @@ function orderData(){
       unitCost:+$('ocCost').value||0,
       unitSalePrice:$('ocLegacySale')?.value,
       customerTaxRate:$('ocSaleTaxApply')?.checked?13:0,
+      customerDiscount:Number($('ocSaleDiscount')?.value||0),
       subtotal:x.subtotal,
       taxRate:applyTax?13:0,
       tax:x.tax,
@@ -5794,19 +5719,7 @@ function orderData(){
     });
   }
 
-  const subtotal=
-    items.reduce(
-      (sum,item)=>
-        sum +
-        item.quantity *
-        item.unitCost,
-      0
-    );
-
-  const x=calc(
-    subtotal,
-    applyTax
-  );
+  const x=amounts.cost;
 
   const firstTour=
     db.tours.find(
@@ -5828,6 +5741,7 @@ function orderData(){
     ),
     unitCost:items[0].unitCost,
     customerTaxRate:$('ocSaleTaxApply')?.checked?13:0,
+    customerDiscount:Number($('ocSaleDiscount')?.value||0),
     items,
 
     supplierId,
@@ -8045,10 +7959,7 @@ function saleCalc(){
 
       const item=items[index];
 
-      const lineTotal=
-        Number(item?.quantity||0) *
-        Number(item?.unitPrice||0);
-
+      const lineTotal=tmOCLineCents(item?.quantity||0,item?.unitPrice||0)/100;
       subtotal+=lineTotal;
 
       const target=
@@ -8076,11 +7987,8 @@ function saleCalc(){
   const applyTax=
     $('saleTaxApply')?.checked!==false;
 
-  const x=
-    calc(
-      subtotal-discount,
-      applyTax
-    );
+  const x=tmOCSaleTotals(items,dp,applyTax?13:0);
+  subtotal=x.subtotal;
 
   if($('saleSub')){
     $('saleSub').textContent=
@@ -8089,7 +7997,7 @@ function saleCalc(){
 
   if($('saleDiscountAmount')){
     $('saleDiscountAmount').textContent=
-      '-'+money(discount);
+      '-'+money(x.discountAmount);
   }
 
   if($('saleTax')){
@@ -8190,28 +8098,9 @@ async function createSale(orderId){
     );
   }
 
-  const subtotal=
-    items.reduce(
-      (sum,item)=>
-        sum+
-        Number(item.quantity||0) *
-        Number(item.unitPrice||0),
-      0
-    );
-
-  const discount=
-    subtotal *
-    dp /
-    100;
-
-  const applyTax=
-    $('saleTaxApply')?.checked!==false;
-
-  const x=
-    calc(
-      subtotal-discount,
-      applyTax
-    );
+  if(!tmOCValidNumber(dp,0,100)||items.some(x=>!tmOCValidNumber(x.quantity,.01,100000)||!tmOCValidNumber(x.unitPrice,.01,100000000)))return alert('Revise cantidades y precios. Use hasta dos decimales.');
+  const applyTax=$('saleTaxApply')?.checked!==false;
+  const x=tmOCSaleTotals(items,dp,applyTax?13:0),subtotal=x.subtotal,discount=x.discountAmount;
 
   const first=
     items[0];
@@ -8245,7 +8134,7 @@ async function createSale(orderId){
     discount:dp,
     subtotal,
     discountAmount:discount,
-    taxableAmount:subtotal-discount,
+    taxableAmount:x.taxableAmount,
     taxRate:applyTax?13:0,
     tax:x.tax,
     total:x.total,
@@ -8262,9 +8151,7 @@ async function createSale(orderId){
       description:item.description||'',
       quantity:Number(item.quantity||0),
       unitPrice:Number(item.unitPrice||0),
-      subtotal:
-        Number(item.quantity||0) *
-        Number(item.unitPrice||0),
+      subtotal:tmOCLineCents(item.quantity,item.unitPrice)/100,
       position:index
     }))
   };
