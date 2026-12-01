@@ -5988,8 +5988,8 @@ function orderDoc(o,ticket=false){
  const hasItems=items.length>0;
 
  const itemName=item=>
-   item.tour ||
    item.description ||
+   item.tour ||
    db.tours.find(t=>t.id===item.tourId)?.name ||
    'Servicio';
 
@@ -10060,7 +10060,7 @@ function tmAnalysisGroup(rows,group){
  for(const r of rows){
   const o=r.order;
   let name,id;
-  if(group==='tour'){name=r.tour;id=r.unassigned?'unassigned':tmAnalysisKey(r.tourId,r.tour);}
+  if(group==='tour'){name=r.unassigned?r.tour:(db.tours.find(t=>t.id===r.tourId)?.name||r.tour);id=r.unassigned?'unassigned':tmAnalysisKey(r.tourId,r.tour);}
   else if(group==='supplier'){name=supplier(o.supplierId);id=o.supplierId;}
   else if(group==='seller'){name=o.seller;id=o.sellerId;}
   else {name=o.client||o.customerName;id=o.clientId;}
@@ -10074,7 +10074,7 @@ function analysisReportData(from,to,group,direction,limit,opts={}){
  const details=(from&&to&&from>to?[]:tmAnalysisBase(from,to)).filter(r=>
   (!opts.supplierId||r.order.supplierId===opts.supplierId)&&
   (!opts.tourId||r.tourId===opts.tourId)&&
-  (!opts.search||tmOrderSearchText(r.tour).includes(tmOrderSearchText(opts.search)))&&
+  (!opts.search||tmOrderSearchText([r.tour,db.tours.find(t=>t.id===r.tourId)?.name||''].join(' ')).includes(tmOrderSearchText(opts.search)))&&
   (!opts.billing||(opts.billing==='invoiced'?!!r.sale:!r.sale))
  );
  const totals=tmAnalysisSum(details);
@@ -10571,7 +10571,7 @@ function saveSimple(type,id=''){
 }
 
 const TM_RATE_HEADERS=['Código','Nombre del tour','Venta USD','Costo USD','Desde','Hasta'];
-const TM_RATE_ACTIONS={create_tour:'Crear tour y tarifa',create_rate:'Nueva tarifa',update_rate:'Actualizar tarifa',skip:'Sin cambios',error:'Error'};
+const TM_RATE_ACTIONS={create_tour:'Crear tour y tarifa',create_rate:'Nueva tarifa',update_rate:'Actualizar tarifa',rename_tour:'Cambiar nombre',skip:'Sin cambios',error:'Error'};
 let tmRateImportContext=null;
 async function tmRateImportApi(path,body){
  const r=await fetch('/api/tours-import/'+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -10584,7 +10584,7 @@ function tmRateWorkbook(rows,catalog=[]){
  ws['!autofilter']={ref:'A1:F'+Math.max(1,rows.length+1)};
  XLSX.utils.book_append_sheet(wb,ws,'Tarifas');
  if(catalog.length){const cs=XLSX.utils.aoa_to_sheet([['Código','Nombre del tour','Estado','Precio base USD','Costo base USD'],...catalog]);cs['!cols']=[{wch:38},{wch:70},{wch:15},{wch:18},{wch:18}];XLSX.utils.book_append_sheet(wb,cs,'Catalogo');}
- const info=XLSX.utils.aoa_to_sheet([['INSTRUCCIONES'],['Edite únicamente la hoja Tarifas.'],['Código: conserve el identificador original; déjelo vacío para un tour nuevo.'],['Para un tour existente, utilice el nombre exacto y su código. No renombre aquí.'],['Ingrese precios numéricos USD, sin símbolo de moneda.'],['Fechas: AAAA-MM-DD o fechas de Excel; ambas fechas son inclusivas.'],['Para agregar una vigencia, copie la fila y cambie las fechas y los importes.'],['No se permiten períodos superpuestos ni cambios en tarifas vencidas.'],['Las tarifas no incluidas no se eliminan.'],['Si un tour no tiene tarifa, copie su código y nombre de Catalogo a Tarifas.'],['Revise la vista previa antes de confirmar.']]);
+ const info=XLSX.utils.aoa_to_sheet([['INSTRUCCIONES'],['Edite únicamente la hoja Tarifas.'],['Código: conserve el identificador original; déjelo vacío para un tour nuevo.'],['Para renombrar un tour, conserve su código original y escriba el nuevo nombre en todas las filas de ese código.'],['Ingrese precios numéricos USD, sin símbolo de moneda.'],['Fechas: AAAA-MM-DD o fechas de Excel; ambas fechas son inclusivas.'],['Para agregar una vigencia, copie la fila y cambie las fechas y los importes.'],['No se permiten períodos superpuestos ni cambios de precios en tarifas vencidas.'],['Puede cambiar solo el nombre sin modificar las tarifas. Revise y confirme el renombre en la vista previa.'],['Las tarifas no incluidas no se eliminan.'],['Si un tour no tiene tarifa, copie su código y nombre de Catalogo a Tarifas.'],['Revise la vista previa antes de confirmar.']]);
  info['!cols']=[{wch:105}];XLSX.utils.book_append_sheet(wb,info,'Instrucciones');return wb;
 }
 function tmRateDownloadTemplate(){
@@ -10659,34 +10659,35 @@ async function tmRateAnalyzeFile(input){
 function tmRateShowPlan(plan){
  const p=$('tmTiPreview'),c=plan.counts;
  if(!p)return;
- const defs=[['Tours nuevos',c.create_tour],['Nuevas tarifas',c.create_rate],['Actualizaciones',c.update_rate],['Sin cambios',c.skip],['Nombres similares',c.warnings],['Errores',c.error]];
+ const defs=[['Tours nuevos',c.create_tour],['Nuevas tarifas',c.create_rate],['Actualizaciones',c.update_rate],['Cambios de nombre',c.renamed||0],['Sin cambios',c.skip],['Nombres similares',c.warnings],['Errores',c.error]];
  p.innerHTML='<div class="tm-ti-kpis">'+defs.map(([l,v])=>'<div><small>'+l+'</small><strong>'+v+'</strong></div>').join('')+'</div>'+
- '<div class="tm-ti-scroll"><table><thead><tr><th>Fila / tour</th><th>Vigencia</th><th>Venta USD</th><th>Costo USD</th><th>Acción</th></tr></thead><tbody>'+plan.rows.map(r=>'<tr><td><small>Fila '+r.line+'</small><br><b>'+esc(r.name)+'</b></td><td>'+esc(rateDate(r.validFrom))+'<br>'+esc(rateDate(r.validTo))+'</td><td>'+(r.before?'<small>Antes: '+money(r.before.salePrice)+'</small><br>':'')+(r.salePrice==null?'—':money(r.salePrice))+'</td><td>'+(r.before?'<small>Antes: '+money(r.before.cost)+'</small><br>':'')+(r.cost==null?'—':money(r.cost))+'</td><td><b class="'+(r.action==='error'?'tm-ti-error':'')+'">'+esc(TM_RATE_ACTIONS[r.action]||r.action)+'</b><br><small>'+esc(r.message||'')+'</small>'+(r.warning?'<br><small class="tm-ti-error">'+esc(r.warning)+'</small>':'')+'</td></tr>').join('')+'</tbody></table></div>'+
+ '<div class="tm-ti-scroll"><table><thead><tr><th>Fila / tour</th><th>Vigencia</th><th>Venta USD</th><th>Costo USD</th><th>Acción</th></tr></thead><tbody>'+plan.rows.map(r=>'<tr><td><small>Fila '+r.line+'</small><br>'+(r.rename?'<small style="text-decoration:line-through">'+esc(r.rename.oldName)+'</small><br><b style="color:#0f766e">'+esc(r.rename.newName)+'</b><br><small>Cambio de nombre · mismo código</small>':'<b>'+esc(r.name)+'</b>')+'</td><td>'+esc(rateDate(r.validFrom))+'<br>'+esc(rateDate(r.validTo))+'</td><td>'+(r.before?'<small>Antes: '+money(r.before.salePrice)+'</small><br>':'')+(r.salePrice==null?'—':money(r.salePrice))+'</td><td>'+(r.before?'<small>Antes: '+money(r.before.cost)+'</small><br>':'')+(r.cost==null?'—':money(r.cost))+'</td><td><b class="'+(r.action==='error'?'tm-ti-error':'')+'">'+esc(TM_RATE_ACTIONS[r.action]||r.action)+'</b><br><small>'+esc(r.message||'')+'</small>'+(r.warning?'<br><small class="tm-ti-error">'+esc(r.warning)+'</small>':'')+'</td></tr>').join('')+'</tbody></table></div>'+
  (c.error?'<p class="tm-ti-error">Corrija todas las filas con errores y vuelva a seleccionar el archivo. No se aplicarán cambios parciales.</p>':'')+
  (c.warnings?'<label class="tm-ti-check"><input type="checkbox" id="tmTiSimilar" onchange="tmRateImportEnable()"> Confirmo que los nombres similares corresponden a tours distintos.</label>':'')+
- (!c.error&&(c.create_tour+c.create_rate+c.update_rate)>0?'<label class="tm-ti-check"><input type="checkbox" id="tmTiConfirm" onchange="tmRateImportEnable()"> Revisé los precios y vigencias de todas las filas. Autorizo aplicar los cambios.</label>':'')+
- (!c.error&&!(c.create_tour+c.create_rate+c.update_rate)?'<p>El archivo no contiene cambios que aplicar.</p>':'');
+ (c.renamed?'<label class="tm-ti-check"><input type="checkbox" id="tmTiRename" onchange="tmRateImportEnable()"> Confirmo los cambios de nombre. Cada tour conserva su código, historial y documentos anteriores.</label>':'')+
+ (!c.error&&(c.create_tour+c.create_rate+c.update_rate+(c.rename_tour||0))>0?'<label class="tm-ti-check"><input type="checkbox" id="tmTiConfirm" onchange="tmRateImportEnable()"> Revisé los precios y vigencias de todas las filas. Autorizo aplicar los cambios.</label>':'')+
+ (!c.error&&!(c.create_tour+c.create_rate+c.update_rate+(c.rename_tour||0))?'<p>El archivo no contiene cambios que aplicar.</p>':'');
  tmRateImportEnable();
 }
 function tmRateImportEnable(){
  const c=tmRateImportContext?.plan?.counts,b=$('tmTiApply');if(!b)return;
- b.disabled=!c||!!c.error||!(c.create_tour+c.create_rate+c.update_rate)||!$('tmTiConfirm')?.checked||(c.warnings>0&&!$('tmTiSimilar')?.checked);
+ b.disabled=!c||!!c.error||!(c.create_tour+c.create_rate+c.update_rate+(c.rename_tour||0))||!$('tmTiConfirm')?.checked||(c.warnings>0&&!$('tmTiSimilar')?.checked)||(c.renamed>0&&!$('tmTiRename')?.checked);
 }
 async function tmRateApply(btn){
  const ctx=tmRateImportContext;if(!ctx?.plan||btn.disabled)return;
  btn.disabled=true;const input=$('tmTiFile');if(input)input.disabled=true;
  try{
-  const d=await tmRateImportApi('apply',{rows:ctx.rows,version:ctx.plan.version,fileName:ctx.fileName,confirmed:!!$('tmTiConfirm')?.checked,confirmSimilar:!!$('tmTiSimilar')?.checked});
+  const d=await tmRateImportApi('apply',{rows:ctx.rows,version:ctx.plan.version,fileName:ctx.fileName,confirmed:!!$('tmTiConfirm')?.checked,confirmSimilar:!!$('tmTiSimilar')?.checked,confirmRename:!!$('tmTiRename')?.checked});
   tmRateImportContext=null;closeModal();
   try{db=await loadDB();window.tmToursPage=1;render();}catch(e){alert('Importación guardada. Actualice la página para ver las tarifas.');return;}
-  alert('Importación completada: '+d.counts.create_tour+' tours nuevos, '+d.counts.create_rate+' nuevas vigencias, '+d.counts.update_rate+' tarifas actualizadas, '+d.counts.skip+' filas sin cambios.');
+  alert('Importación completada: '+d.counts.create_tour+' tours nuevos, '+d.counts.create_rate+' nuevas vigencias, '+d.counts.update_rate+' tarifas actualizadas, '+(d.counts.renamed||0)+' nombres modificados, '+d.counts.skip+' filas sin cambios.');
  }catch(e){const st=$('tmTiStatus');if(st){st.textContent=e.message;st.className='tm-ti-error';}tmRateImportContext=null;const p=$('tmTiPreview');if(p)p.innerHTML='';if(input){input.disabled=false;input.value='';}}
 }
 async function tmRateHistory(){
  if(!tmCan('tours.import_excel'))return;
  try{
   const d=await tmRateImportApi('history');
-  modal('Historial de importaciones','<div class="tm-ti"><p>Últimas 50 cargas aplicadas al catálogo.</p><div class="tm-ti-scroll"><table><thead><tr><th>Fecha / usuario</th><th>Archivo</th><th>Tours nuevos</th><th>Nuevas tarifas</th><th>Actualizadas</th></tr></thead><tbody>'+d.history.map(x=>'<tr><td>'+esc(new Date(x.created_at).toLocaleString('es-CR',{timeZone:'America/Costa_Rica'}))+'<br><small>'+esc(x.actor)+'</small></td><td>'+esc(x.file_name)+'</td><td>'+x.summary.create_tour+'</td><td>'+x.summary.create_rate+'</td><td>'+x.summary.update_rate+'</td></tr>').join('')+'</tbody></table></div>'+(!d.history.length?'<p>No hay importaciones registradas.</p>':'')+'<div class="actions"><button class="secondary" onclick="closeModal()">Cerrar</button></div></div>');
+  modal('Historial de importaciones','<div class="tm-ti"><p>Últimas 50 cargas aplicadas al catálogo.</p><div class="tm-ti-scroll"><table><thead><tr><th>Fecha / usuario</th><th>Archivo</th><th>Tours nuevos</th><th>Nuevas tarifas</th><th>Actualizadas</th><th>Renombrados</th></tr></thead><tbody>'+d.history.map(x=>'<tr><td>'+esc(new Date(x.created_at).toLocaleString('es-CR',{timeZone:'America/Costa_Rica'}))+'<br><small>'+esc(x.actor)+'</small></td><td>'+esc(x.file_name)+'</td><td>'+x.summary.create_tour+'</td><td>'+x.summary.create_rate+'</td><td>'+x.summary.update_rate+'</td><td>'+(x.summary.renamed||0)+'</td></tr>').join('')+'</tbody></table></div>'+(!d.history.length?'<p>No hay importaciones registradas.</p>':'')+'<div class="actions"><button class="secondary" onclick="closeModal()">Cerrar</button></div></div>');
  }catch(e){alert(e.message);}
 }
 function tmRateListStatus(t,today=tmPayPendingDate()){
