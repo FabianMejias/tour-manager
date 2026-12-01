@@ -2346,6 +2346,7 @@ function tmRatePrice(v){if(v===null||v===undefined||v===''||typeof v==='boolean'
 function tmRateToday(){const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Costa_Rica',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());return ['year','month','day'].map(k=>p.find(x=>x.type===k).value).join('-');}
 function tmRateRange(a,b){return a.validFrom<=b.validTo&&a.validTo>=b.validFrom;}
 async function tmRatePrepareImport(){
+ await pool.query("CREATE TABLE IF NOT EXISTS tour_document_names(kind TEXT NOT NULL,document_id UUID NOT NULL,tour_id UUID NOT NULL,name TEXT NOT NULL,PRIMARY KEY(kind,document_id,tour_id))");
  await pool.query("CREATE TABLE IF NOT EXISTS tour_import_owner(singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK(singleton),user_id UUID NOT NULL)");
  await pool.query("CREATE TABLE IF NOT EXISTS tour_import_audit(id BIGSERIAL PRIMARY KEY,actor_id UUID NOT NULL,file_name TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),summary JSONB NOT NULL,changes JSONB NOT NULL)");
  const old=await pool.query("SELECT user_id FROM tour_import_owner WHERE singleton=TRUE");
@@ -2383,10 +2384,46 @@ function tmRateSimilar(a,b){
  for(let i=1;i<=a.length;i++){const next=[i];for(let j=1;j<=b.length;j++)next[j]=Math.min(prev[j]+1,next[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));if(Math.min(...next)>2)return false;prev=next;}
  return prev[b.length]<=Math.min(2,Math.floor(Math.max(a.length,b.length)*.12));
 }
+
+// Preserve the label currently available for legacy documents without a stored description.
+async function tmRateRename(c,id,name){
+ const old=(await c.query("SELECT id,name FROM tours WHERE id=$1",[id])).rows[0];
+ if(!old)throw tmRateError('Tour no encontrado.',404);
+ if(old.name===name)return;
+ for(const [kind,table] of [['order','purchase_orders'],['sale','sales'],['order_item','purchase_order_items'],['sale_item','sale_items']]){
+  await c.query("INSERT INTO tour_document_names(kind,document_id,tour_id,name) SELECT $1,id,tour_id,$3 FROM "+table+" WHERE tour_id=$2"+(kind.endsWith('_item')?" AND NULLIF(BTRIM(description),'') IS NULL":"")+" ON CONFLICT DO NOTHING",[kind,id,old.name]);
+ }
+ await c.query("UPDATE tours SET name=$1 WHERE id=$2",[name,id]);
+}
+function tmRateRenameRequests(rows,catalog){
+ const byId=new Map(catalog.tours.map(t=>[t.id,t])),requested=new Map(),errors=new Map(),renames=new Map();
+ for(const r of rows){
+  const code=String(r?.code||'').trim(),name=String(r?.name||'').trim();
+  if(!code||!byId.has(code))continue;
+  if(!requested.has(code))requested.set(code,new Set());
+  requested.get(code).add(name);
+ }
+ for(const [id,names] of requested){
+  const t=byId.get(id);
+  if(names.size!==1){errors.set(id,'El mismo código tiene nombres distintos en el archivo. Use un solo nombre en todas sus filas.');continue;}
+  const name=[...names][0];
+  if(name===t.name)continue;
+  if(!name||name.length>400||/[\x00-\x1f]/.test(name)){errors.set(id,'Nombre de tour inválido.');continue;}
+  if(catalog.tours.some(x=>x.id!==id&&tmRateName(x.name)===tmRateName(name))){errors.set(id,'El nuevo nombre pertenece a otro tour.');continue;}
+  renames.set(id,{oldName:t.name,newName:name});
+ }
+ for(const [id,r] of renames){
+  if([...renames].some(([other,x])=>other!==id&&tmRateName(x.newName)===tmRateName(r.newName)))errors.set(id,'Dos códigos solicitan el mismo nombre nuevo.');
+ }
+ return {renames,errors};
+}
+
 function tmRatePlan(rows,catalog,today){
  if(!Array.isArray(rows)||!rows.length||rows.length>1000)throw tmRateError('El archivo debe contener de 1 a 1000 filas de tarifas.');
  const tours=catalog.tours.map(x=>({...x})),rates=catalog.rates.map(x=>({...x})),out=[],seen=new Map();
  const byId=new Map(tours.map(t=>[t.id,t]));
+ const {renames,errors:renameErrors}=tmRateRenameRequests(rows,catalog),renameSeen=new Set();
+ // Reserve both original and requested names for this batch.
  const findName=n=>tours.filter(t=>tmRateName(t.name)===tmRateName(n));
  for(let i=0;i<rows.length;i++){
   const r=rows[i]||{},line=Number.isInteger(r.line)&&r.line>=2&&r.line<=1001?r.line:i+2,entry={line,name:String(r.name||'').trim(),action:'error'};
@@ -2397,7 +2434,9 @@ function tmRatePlan(rows,catalog,today){
    let t=code?byId.get(code):null;
    if(code&&!t)throw tmRateError('Código no reconocido. Descargue nuevamente el catálogo.');
    const matches=findName(name);
-   if(t&&tmRateName(t.name)!==tmRateName(name))throw tmRateError('El nombre no coincide con el código. Cambie el nombre desde Editar tour, no desde la importación.');
+   if(code&&renameErrors.has(code))throw tmRateError(renameErrors.get(code));
+   if(!code&&[...renames.values()].some(x=>[x.oldName,x.newName].some(n=>tmRateName(n)===tmRateName(name))))throw tmRateError('Este tour cambia de nombre en el archivo. Indique su código en todas las filas.');
+   const rename=code?renames.get(code):null;
    if(!t&&matches.length>1)throw tmRateError('Existen varios tours con ese nombre. Indique el código del tour correcto.');
    if(!t&&matches.length===1)t=matches[0];
    if(t&&(t.active===false||(t.currency&&t.currency!=='USD')))throw tmRateError('Tour inactivo o con moneda distinta de USD. Revise manualmente.');
@@ -2405,7 +2444,7 @@ function tmRatePlan(rows,catalog,today){
    const key=t?t.id:'new:'+tmRateName(name);
    const period=key+'|'+validFrom+'|'+validTo;
    const data={tourId:key,validFrom,validTo,cost,salePrice,active:true};
-   Object.assign(entry,{name:t?.name||name,...data});
+   Object.assign(entry,{name:rename?.newName||t?.name||name,...data});
    if(seen.has(period)){
     const prior=seen.get(period);
     if(prior.cost!==cost||prior.salePrice!==salePrice)throw tmRateError('El archivo contiene precios distintos para la misma vigencia.');
@@ -2430,12 +2469,19 @@ function tmRatePlan(rows,catalog,today){
     else rates.push({...data,id:'planned:'+line});
     entry.message=old?'Actualizar precios de la misma vigencia; no cambia sus fechas.':fresh?'Crear tour y tarifa.':'Crear tarifa sin modificar las anteriores.';
    }
+   if(rename&&!renameSeen.has(code)){
+    entry.rename=rename;
+    if(entry.action==='skip'){entry.action='rename_tour';entry.message='Cambiar únicamente el nombre; no modifica la tarifa.';}
+    const similar=tours.filter(x=>x.id!==code&&tmRateSimilar(x.name,rename.newName)).slice(0,5).map(x=>x.name);
+    if(similar.length)entry.warning='Nombre similar a: '+similar.join('; ')+'. Confirme que es un tour distinto.';
+    renameSeen.add(code);
+   }
    seen.set(period,{cost,salePrice});
   }catch(e){entry.action='error';entry.message=e.message;}
   out.push(entry);
  }
- const counts={create_tour:0,create_rate:0,update_rate:0,skip:0,error:0,warnings:0};
- for(const x of out){counts[x.action]++;if(x.warning)counts.warnings++;}
+ const counts={create_tour:0,create_rate:0,update_rate:0,rename_tour:0,renamed:0,skip:0,error:0,warnings:0};
+ for(const x of out){counts[x.action]++;if(x.rename&&x.action!=='error')counts.renamed++;if(x.warning)counts.warnings++;}
  const version=tmRateCrypto.createHash('sha256').update(JSON.stringify({catalog,rows,today,plan:out})).digest('hex');
  return {rows:out,counts,version};
 }
@@ -2449,14 +2495,16 @@ app.post('/api/tours-import/apply',(req,res)=>tmRateTxn(req,res,async c=>{
  if(plan.version!==d.version)throw tmRateError('El catálogo cambió desde la vista previa. Vuelva a analizar el archivo.',409);
  if(plan.counts.error)throw tmRateError('Corrija todas las filas con errores antes de importar.');
  if(plan.counts.warnings&&d.confirmSimilar!==true)throw tmRateError('Confirme expresamente los nombres similares.');
+ if(plan.counts.renamed&&d.confirmRename!==true)throw tmRateError('Confirme expresamente los cambios de nombre.');
  const ids=new Map(),changes=[];
  for(const r of plan.rows){
   if(r.action==='skip')continue;
   let id=ids.get(r.tourId)||r.tourId;
   if(r.action==='create_tour'){id=tmRateCrypto.randomUUID();ids.set(r.tourId,id);await c.query("INSERT INTO tours(id,name,hotel_price,cost,currency,active) VALUES($1,$2,$3,$4,'USD',TRUE)",[id,r.name,r.salePrice,r.cost]);}
-  let rateId;
+  if(r.rename)await tmRateRename(c,id,r.rename.newName);
+  let rateId=null;
   if(r.action==='update_rate'){rateId=r.before.id;await c.query("UPDATE tour_rates SET cost=$1,sale_price=$2,updated_at=NOW() WHERE id=$3",[r.cost,r.salePrice,rateId]);}
-  else{rateId=tmRateCrypto.randomUUID();await c.query("INSERT INTO tour_rates(id,tour_id,valid_from,valid_to,cost,sale_price,active) VALUES($1,$2,$3,$4,$5,$6,TRUE)",[rateId,id,r.validFrom,r.validTo,r.cost,r.salePrice]);}
+  else if(r.action!=='rename_tour'){rateId=tmRateCrypto.randomUUID();await c.query("INSERT INTO tour_rates(id,tour_id,valid_from,valid_to,cost,sale_price,active) VALUES($1,$2,$3,$4,$5,$6,TRUE)",[rateId,id,r.validFrom,r.validTo,r.cost,r.salePrice]);}
   changes.push({...r,tourId:id,rateId});
  }
  if(changes.length)await c.query("INSERT INTO tour_import_audit(actor_id,file_name,summary,changes) VALUES($1,$2,$3::jsonb,$4::jsonb)",[req.session.user.id,file,JSON.stringify(plan.counts),JSON.stringify(changes)]);
@@ -2489,7 +2537,7 @@ app.post('/api/tours/manual',(req,res)=>tmRateTxn(req,res,async c=>{
  if(!name||name.length>400)throw tmRateError('Ingrese un nombre válido.');
  const all=(await c.query("SELECT id,name FROM tours")).rows;
  if(all.some(x=>x.id!==id&&tmRateName(x.name)===tmRateName(name)))throw tmRateError('Ya existe un tour con ese nombre.',409);
- if(id){const r=await c.query("UPDATE tours SET name=$1 WHERE id=$2 RETURNING id",[name,id]);if(!r.rows.length)throw tmRateError('Tour no encontrado.',404);return {ok:true,id};}
+ if(id){await tmRateRename(c,id,name);return {ok:true,id};}
  const cost=tmRatePrice(d.cost),price=tmRatePrice(d.salePrice),newId=tmRateCrypto.randomUUID();
  await c.query("INSERT INTO tours(id,name,hotel_price,cost,currency,active) VALUES($1,$2,$3,$4,'USD',TRUE)",[newId,name,price,cost]);
  await c.query("INSERT INTO tour_rates(id,tour_id,valid_from,valid_to,cost,sale_price,active) VALUES($1,$2,'2026-01-01','2026-12-15',$3,$4,TRUE)",[tmRateCrypto.randomUUID(),newId,cost,price]);
@@ -2684,7 +2732,7 @@ app.get('/api/health', async (req,res) => {
 });
 
 async function getState(client) {
-  const [clients,suppliers,sellers,tours,orders,sales,payments,links,sequences,settings,users,orderItems,saleItems] = await Promise.all([
+  const [clients,suppliers,sellers,tours,orders,sales,payments,links,sequences,settings,users,orderItems,saleItems,documentNames] = await Promise.all([
     client.query(`SELECT id,name,type,phone,email,currency,notes,active FROM clients ORDER BY name`),
     client.query(`SELECT id,name,contact,phone,email,notes,active FROM suppliers ORDER BY name`),
     client.query(`SELECT id,name,email,phone,commission_rate,active FROM sellers ORDER BY name`),
@@ -2761,11 +2809,14 @@ async function getState(client) {
       FROM sale_items
       WHERE active = TRUE
       ORDER BY sale_id, position, created_at, id
-    `)
+    `),
+    client.query('SELECT kind,document_id,tour_id,name FROM tour_document_names')
   ]);
   const byId = (rows) => Object.fromEntries(rows.map(r=>[r.id,r]));
   const cs=byId(clients.rows), ss=byId(suppliers.rows), vs=byId(sellers.rows), ts=byId(tours.rows);
   const usersById=byId(users.rows);
+  const savedNames=new Map(documentNames.rows.map(x=>[x.kind+'|'+x.document_id+'|'+x.tour_id,x.name]));
+  const savedName=(kind,id,tourId)=>savedNames.get(kind+'|'+id+'|'+tourId)||'';
 
   const orderItemsByOrder = {};
 
@@ -2777,7 +2828,7 @@ async function getState(client) {
     orderItemsByOrder[item.purchase_order_id].push({
       id: item.id,
       tourId: item.tour_id,
-      tour: ts[item.tour_id]?.name || item.description || '',
+      tour: item.description || savedName('order_item',item.id,item.tour_id) || ts[item.tour_id]?.name || '',
       description: item.description || '',
       quantity: Number(item.quantity || 0),
       unitCost: Number(item.unit_cost || 0),
@@ -2802,7 +2853,7 @@ async function getState(client) {
     saleItemsBySale[item.sale_id].push({
       id: item.id,
       tourId: item.tour_id,
-      tour: ts[item.tour_id]?.name || item.description || '',
+      tour: item.description || savedName('sale_item',item.id,item.tour_id) || ts[item.tour_id]?.name || '',
       description: item.description || '',
       quantity: Number(item.quantity || 0),
       unitPrice: Number(item.unit_price || 0),
@@ -2835,8 +2886,8 @@ async function getState(client) {
       currentRateTo:x.current_rate_to,
       currentRateActive:x.current_rate_active
     })),
-    orders: orders.rows.map(x=>({id:x.id,number:x.number,op:x.operation_number,clientId:x.client_id,client:cs[x.client_id]?.name||'',supplierId:x.supplier_id,sellerId:x.seller_id,tourId:x.tour_id,customerName:x.client_name,issueDate:x.issue_date,serviceDate:x.service_date,time:x.service_time,place:x.pickup_place||'',dropOff:x.drop_off||'',pax:x.passengers,unitCost:Number(x.unit_cost||0),subtotal:Number(x.subtotal||0),taxRate:Number(x.tax_rate ?? 13),tax:Number(x.tax_amount||0),total:Number(x.total||0),currency:x.currency||'USD',notes:x.notes||'',paymentStatus:x.payment_status||'Pendiente',paymentDate:x.payment_date,paymentReceipt:x.payment_receipt,saleId:x.sale_id,status:x.status||'active',cancellationReason:x.cancellation_reason||'',cancellationNotes:x.cancellation_notes||'',cancelledAt:x.cancelled_at||null,cancelledByUserId:x.cancelled_by_user_id||null,cancelledByUser:usersById[x.cancelled_by_user_id]?.name||'',updatedAt:x.updated_at,updatedByUserId:x.updated_by_user_id||null,updatedByUser:usersById[x.updated_by_user_id]?.name||'',seller:vs[x.seller_id]?.name||'',tour:ts[x.tour_id]?.name||'',items:orderItemsByOrder[x.id]||[]})),
-    sales: sales.rows.map(x=>({id:x.id,number:x.number,op:x.operation_number,orderId:orders.rows.find(o=>o.sale_id===x.id)?.id||null,clientId:x.client_id,customerName:x.client_name,tourId:x.tour_id,tour:ts[x.tour_id]?.name||'',sellerId:x.seller_id,seller:vs[x.seller_id]?.name||'',serviceDate:x.service_date,pax:x.passengers,unitPrice:Number(x.unit_price||0),discount:Number(x.discount_percent||0),subtotal:Number(x.subtotal||0),discountAmount:Number(x.discount_amount||0),taxableAmount:Number(x.taxable_amount||0),taxRate:Number(x.tax_rate ?? 13),tax:Number(x.tax_amount||0),total:Number(x.total||0),currency:x.currency||'USD',paymentMethod:x.payment_method||'',gtiReference:x.gti_reference||'',receiveStatus:x.receive_status||'Histórico',receivedBy:usersById[x.received_by_user_id]?.name||'',receivedAt:x.received_at,receiveNote:x.receive_note||'',items:saleItemsBySale[x.id]||[]})),
+    orders: orders.rows.map(x=>({id:x.id,number:x.number,op:x.operation_number,clientId:x.client_id,client:cs[x.client_id]?.name||'',supplierId:x.supplier_id,sellerId:x.seller_id,tourId:x.tour_id,customerName:x.client_name,issueDate:x.issue_date,serviceDate:x.service_date,time:x.service_time,place:x.pickup_place||'',dropOff:x.drop_off||'',pax:x.passengers,unitCost:Number(x.unit_cost||0),subtotal:Number(x.subtotal||0),taxRate:Number(x.tax_rate ?? 13),tax:Number(x.tax_amount||0),total:Number(x.total||0),currency:x.currency||'USD',notes:x.notes||'',paymentStatus:x.payment_status||'Pendiente',paymentDate:x.payment_date,paymentReceipt:x.payment_receipt,saleId:x.sale_id,status:x.status||'active',cancellationReason:x.cancellation_reason||'',cancellationNotes:x.cancellation_notes||'',cancelledAt:x.cancelled_at||null,cancelledByUserId:x.cancelled_by_user_id||null,cancelledByUser:usersById[x.cancelled_by_user_id]?.name||'',updatedAt:x.updated_at,updatedByUserId:x.updated_by_user_id||null,updatedByUser:usersById[x.updated_by_user_id]?.name||'',seller:vs[x.seller_id]?.name||'',tour:savedName('order',x.id,x.tour_id)||ts[x.tour_id]?.name||'',items:orderItemsByOrder[x.id]||[]})),
+    sales: sales.rows.map(x=>({id:x.id,number:x.number,op:x.operation_number,orderId:orders.rows.find(o=>o.sale_id===x.id)?.id||null,clientId:x.client_id,customerName:x.client_name,tourId:x.tour_id,tour:savedName('sale',x.id,x.tour_id)||ts[x.tour_id]?.name||'',sellerId:x.seller_id,seller:vs[x.seller_id]?.name||'',serviceDate:x.service_date,pax:x.passengers,unitPrice:Number(x.unit_price||0),discount:Number(x.discount_percent||0),subtotal:Number(x.subtotal||0),discountAmount:Number(x.discount_amount||0),taxableAmount:Number(x.taxable_amount||0),taxRate:Number(x.tax_rate ?? 13),tax:Number(x.tax_amount||0),total:Number(x.total||0),currency:x.currency||'USD',paymentMethod:x.payment_method||'',gtiReference:x.gti_reference||'',receiveStatus:x.receive_status||'Histórico',receivedBy:usersById[x.received_by_user_id]?.name||'',receivedAt:x.received_at,receiveNote:x.receive_note||'',items:saleItemsBySale[x.id]||[]})),
     payments: payments.rows.map(x=>({id:x.id,number:x.number,supplierId:x.supplier_id,date:x.payment_date,receipt:x.receipt_number,total:Number(x.total||0),notes:x.notes||'',prepayment:x.is_prepayment,orderIds:links.rows.filter(l=>l.payment_id===x.id).map(l=>l.purchase_order_id)})),
     users: users.rows.map(x=>({id:x.id,name:x.name,email:x.email,role:x.role,active:x.active})),
     seq: Object.fromEntries(sequences.rows.map(x=>[x.code,Number(x.current_value)])),
