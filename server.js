@@ -263,8 +263,8 @@ function tmOCQuote(d,items){
 }
 async function tmOCSaveQuote(c,id,quote,actor){
  const old=(await c.query('SELECT customer_quote FROM purchase_orders WHERE id=$1',[id])).rows[0]?.customer_quote||null;
- if(JSON.stringify(old)===JSON.stringify(quote))return;
- await c.query('UPDATE purchase_orders SET customer_quote=$1::jsonb WHERE id=$2',[JSON.stringify(quote),id]);
+ const changed=await c.query('UPDATE purchase_orders SET customer_quote=$1::jsonb WHERE id=$2 AND customer_quote IS DISTINCT FROM $1::jsonb',[JSON.stringify(quote),id]);
+ if(!changed.rowCount)return;
  await c.query('INSERT INTO oc_customer_quote_audit(order_id,actor_id,before_state,after_state) VALUES($1,$2,$3::jsonb,$4::jsonb)',[id,actor,JSON.stringify(old),JSON.stringify(quote)]);
 }
 async function tmOCPrepareQuote(){
@@ -666,7 +666,7 @@ function tmCorrectionBuild(d,before){
  const prices=d.prices;
  if(!Array.isArray(prices)||prices.length!==raw.length||raw.length>100)throw tmCorrectionError('Revise los precios de todos los servicios.',400);
  if(!order.clientId||!order.supplierId||!order.sellerId||!String(order.customerName||'').trim()||!/^\d{4}-\d{2}-\d{2}$/.test(order.serviceDate||'')||!Number.isFinite(Date.parse(order.serviceDate))||order.currency!=='USD')throw tmCorrectionError('Revise cliente, proveedor, vendedor, fecha y moneda USD.',400);
- const taxRate=Number(order.taxRate),saleTax=Number(sale.tax_rate),discount=Number(sale.discount_percent||0);
+ const taxRate=Number(order.taxRate),saleTax=Number(d.customerTaxRate??sale.tax_rate),discount=tmOCScaled(d.customerDiscount??sale.discount_percent??0,0,100,'Descuento')/100;
  if(![0,13].includes(taxRate)||![0,13].includes(saleTax)||!Number.isFinite(discount)||discount<0||discount>100)throw tmCorrectionError('Revise impuestos y descuento existentes.',400);
  const valid=(x,min,max=100000000)=>Number.isFinite(x)&&x>=min&&x<=max;
  const lines=raw.map((x,i)=>{
@@ -738,7 +738,7 @@ app.put('/api/purchase-orders/:id/correction',async(req,res)=>{
    await c.query("INSERT INTO sale_items(id,sale_id,tour_id,description,quantity,unit_price,subtotal,position,active) VALUES($1,$2,$3,$4,$5,$6,$7,$8,TRUE)",[tmCorrectionCrypto.randomUUID(),sale.id,l.tourId,name,l.quantity,l.unitPrice,l.saleSubtotal,l.position]);
   }
   const updatedOrder=(await c.query("UPDATE purchase_orders SET client_id=$1,supplier_id=$2,seller_id=$3,tour_id=$4,client_name=$5,service_date=$6,service_time=$7,pickup_place=$8,drop_off=$9,passengers=$10,unit_cost=$11,subtotal=$12,tax_rate=$13,tax_amount=$14,total=$15,currency='USD',notes=$16,sale_id=$17,updated_by_user_id=$18,updated_at=NOW() WHERE id=$19 RETURNING *",[x.clientId,x.supplierId,x.sellerId,first.tourId,String(x.customerName).trim(),x.serviceDate,x.time||null,x.place||null,x.dropOff||null,v.passengers,first.unitCost,v.subtotal,v.taxRate,v.tax,v.total,x.notes||null,sale.id,actor,o.id])).rows[0];
-  const updatedSale=(await c.query("UPDATE sales SET client_id=$1,seller_id=$2,tour_id=$3,client_name=$4,service_date=$5,passengers=$6,unit_price=$7,subtotal=$8,discount_amount=$9,taxable_amount=$10,tax_amount=$11,total=$12,currency='USD',receive_status=CASE WHEN $13 THEN 'Pendiente' ELSE receive_status END,received_by_user_id=CASE WHEN $13 THEN NULL ELSE received_by_user_id END,received_at=CASE WHEN $13 THEN NULL ELSE received_at END,receive_note=CASE WHEN $13 THEN NULL ELSE receive_note END WHERE id=$14 RETURNING *",[x.clientId,x.sellerId,first.tourId,String(x.customerName).trim(),x.serviceDate,v.passengers,first.unitPrice,v.saleSubtotal,v.discountAmount,v.taxable,v.saleTaxAmount,v.saleTotal,v.reset,sale.id])).rows[0];
+  const updatedSale=(await c.query("UPDATE sales SET client_id=$1,seller_id=$2,tour_id=$3,client_name=$4,service_date=$5,passengers=$6,unit_price=$7,subtotal=$8,discount_amount=$9,taxable_amount=$10,tax_amount=$11,total=$12,discount_percent=$15,tax_rate=$16,currency='USD',receive_status=CASE WHEN $13 THEN 'Pendiente' ELSE receive_status END,received_by_user_id=CASE WHEN $13 THEN NULL ELSE received_by_user_id END,received_at=CASE WHEN $13 THEN NULL ELSE received_at END,receive_note=CASE WHEN $13 THEN NULL ELSE receive_note END WHERE id=$14 RETURNING *",[x.clientId,x.sellerId,first.tourId,String(x.customerName).trim(),x.serviceDate,v.passengers,first.unitPrice,v.saleSubtotal,v.discountAmount,v.taxable,v.saleTaxAmount,v.saleTotal,v.reset,sale.id,v.discount,v.saleTax])).rows[0];
   const quote={taxRate:v.saleTax,discount:v.discount,lines:v.lines.map(l=>({tourId:l.tourId,quantity:l.quantity,unitPrice:l.unitPrice}))};
   await tmOCSaveQuote(c,o.id,quote,actor);updatedOrder.customer_quote=quote;
   const after=await tmCorrectionSnapshot(c,updatedOrder,updatedSale);
@@ -3080,10 +3080,12 @@ async function replaceState(client, db, actorId) {
       const sent=Array.isArray(sale.items)?sale.items:[];
       if(!tmCorrectionLinesMatch(source,sent)||sale.clientId!==order.client_id||sale.sellerId!==order.seller_id||String(sale.customerName||'').trim()!==String(order.client_name||'').trim()||tmCorrectionDate(sale.serviceDate)!==tmCorrectionDate(order.service_date)||(order.currency||'USD')!=='USD')
         throw tmCorrectionError('Los servicios o datos de la OC cambiaron. Actualice la pantalla antes de facturar.');
-      for(let i=0;i<source.length;i++){sent[i].description=source[i].description;sent[i].tour=source[i].description;}
+      for(let i=0;i<source.length;i++){sent[i].description=source[i].description;sent[i].tour=source[i].description;sent[i].position=i;}
       for(const item of sale.items){tmOCScaled(item.quantity,.01,100000,'Cantidad');tmOCScaled(item.unitPrice,.01,100000000,'Precio de venta');}
       tmOCValidateInvoice(order.customer_quote,sale);
-      tmOCSaleTotals(sale.items,Number(sale.discount||0),Number(sale.taxRate||0));
+      const discount=tmOCScaled(sale.discount??0,0,100,'Descuento')/100,taxRate=Number(sale.taxRate??13);
+      if(![0,13].includes(taxRate))throw tmCorrectionError('IVA de venta inválido.',400);
+      tmOCSaleTotals(sale.items,discount,taxRate);
       sale.currency='USD';
       newSaleOrders.set(sale.id,linkedOrder.id);
     }
