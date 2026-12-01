@@ -2189,7 +2189,7 @@ const purchaseOrderItemsReady = (async () => {
 // Las OCs existentes conservan sus propios valores.
 // ============================================================
 
-(async () => {
+const tmTourRatesReady=(async () => {
   try {
 
     await pool.query(`
@@ -2232,6 +2232,7 @@ const purchaseOrderItemsReady = (async () => {
       'ERROR creando tarifas por vigencia:',
       e.message
     );
+    throw e;
   }
 })();
 
@@ -2283,73 +2284,8 @@ const purchaseOrderItemsReady = (async () => {
 // - No duplica tarifas si ya existen.
 // ============================================================
 
-(async () => {
-  try {
-
-    const result = await pool.query(`
-      INSERT INTO tour_rates (
-        id,
-        tour_id,
-        valid_from,
-        valid_to,
-        cost,
-        sale_price,
-        active
-      )
-      SELECT
-        gen_random_uuid(),
-        t.id,
-        DATE '2026-01-01',
-        DATE '2026-12-31',
-        COALESCE(t.cost, 0),
-        COALESCE(t.hotel_price, 0),
-        TRUE
-      FROM tours t
-      WHERE NOT EXISTS (
-        SELECT 1
-        FROM tour_rates tr
-        WHERE tr.tour_id = t.id
-      )
-      RETURNING id
-    `);
-
-    console.log(
-      'OK: tarifas base creadas:',
-      result.rowCount
-    );
-
-  } catch (e) {
-    console.error(
-      'ERROR cargando tarifas base:',
-      e.message
-    );
-  }
-})();
-
-
-
-// ============================================================
-// AJUSTE DE VIGENCIA INICIAL 2026
-// ============================================================
-// La tarifa base inicial fue creada con vigencia:
-// 01/01/2026 -> 31/12/2026.
-//
-// Para el inicio del sistema de vigencias, se ajusta únicamente
-// esa tarifa base a:
-// 01/01/2026 -> 15/12/2026.
-//
-// IMPORTANTE:
-// - No modifica costo.
-// - No modifica precio de venta.
-// - No modifica estado.
-// - No modifica tours.
-// - No modifica OCs.
-// - No modifica ventas.
-// - No modifica pagos.
-// - Es idempotente.
-// ============================================================
-
-// Ajuste histórico ya aplicado. No repetir al arrancar: podría acortar tarifas nuevas.
+// Carga y ajuste históricos ya aplicados. No repetir en cada despliegue.
+// Las nuevas altas crean explícitamente sus tarifas; los tours sin tarifa quedan visibles para revisión.
 
 // ============================================================
 // API — TARIFAS POR VIGENCIA
@@ -2444,7 +2380,7 @@ function tmRateSimilar(a,b){
  a=clean(a);b=clean(b);if(!a||!b)return false;if(a===b)return true;
  if(Math.min(a.length,b.length)<5||Math.abs(a.length-b.length)>2)return false;
  let prev=Array.from({length:b.length+1},(_,i)=>i);
- for(let i=1;i<=a.length;i++){const next=[i];for(let j=1;j<=b.length;j++)next[j]=Math.min(prev[j]+1,next[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));prev=next;}
+ for(let i=1;i<=a.length;i++){const next=[i];for(let j=1;j<=b.length;j++)next[j]=Math.min(prev[j]+1,next[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));if(Math.min(...next)>2)return false;prev=next;}
  return prev[b.length]<=Math.min(2,Math.floor(Math.max(a.length,b.length)*.12));
 }
 function tmRatePlan(rows,catalog,today){
@@ -2453,7 +2389,7 @@ function tmRatePlan(rows,catalog,today){
  const byId=new Map(tours.map(t=>[t.id,t]));
  const findName=n=>tours.filter(t=>tmRateName(t.name)===tmRateName(n));
  for(let i=0;i<rows.length;i++){
-  const r=rows[i]||{},line=i+2,entry={line,name:String(r.name||'').trim(),action:'error'};
+  const r=rows[i]||{},line=Number.isInteger(r.line)&&r.line>=2&&r.line<=1001?r.line:i+2,entry={line,name:String(r.name||'').trim(),action:'error'};
   try{
    const code=String(r.code||'').trim(),name=entry.name,validFrom=r.validFrom,validTo=r.validTo,cost=tmRatePrice(r.cost),salePrice=tmRatePrice(r.salePrice);
    if(!name||name.length>400||/[\x00-\x1f]/.test(name))throw tmRateError('Nombre de tour obligatorio (máximo 400 caracteres).');
@@ -2530,26 +2466,26 @@ app.post('/api/tours-import/apply',(req,res)=>tmRateTxn(req,res,async c=>{
 function tmRateInput(d){const v={validFrom:d.validFrom,validTo:d.validTo,cost:tmRatePrice(d.cost),salePrice:tmRatePrice(d.salePrice),active:d.active!==false};if(!tmRateValidDate(v.validFrom)||!tmRateValidDate(v.validTo)||v.validFrom>v.validTo)throw tmRateError('Vigencia inválida.');return v;}
 function tmRateDto(x){return {id:x.id,tourId:x.tour_id,validFrom:tmRateDate(x.valid_from),validTo:tmRateDate(x.valid_to),cost:Number(x.cost),salePrice:Number(x.sale_price),active:x.active,createdAt:x.created_at,updatedAt:x.updated_at};}
 async function tmRateNoOverlap(c,tourId,v,exclude=null){if(!v.active)return;const r=await c.query("SELECT id FROM tour_rates WHERE tour_id=$1 AND active=TRUE AND ($4::uuid IS NULL OR id<>$4) AND $2::date<=valid_to AND $3::date>=valid_from LIMIT 1",[tourId,v.validFrom,v.validTo,exclude]);if(r.rows.length)throw tmRateError('Las fechas se superponen con otra tarifa activa de este tour.',409);}
-async function tmRateManualPermission(req,p){if(!await tmHasPermission(req,p))throw tmRateError('No tiene permiso para modificar tours y tarifas.',403);}
+async function tmRateManualPermission(c,req,p){if(!await tmCorrectionAccess(c,req.session.user.id,p))throw tmRateError('No tiene permiso para modificar tours y tarifas.',403);}
 app.post('/api/tour-rates',(req,res)=>tmRateTxn(req,res,async c=>{
- await tmRateManualPermission(req,'tours.edit');const d=req.body||{},v=tmRateInput(d);if(!d.tourId)throw tmRateError('Seleccione el tour.');
+ await tmRateManualPermission(c,req,'tours.edit');const d=req.body||{},v=tmRateInput(d);if(!d.tourId)throw tmRateError('Seleccione el tour.');
  await tmRateNoOverlap(c,d.tourId,v);
  const r=await c.query("INSERT INTO tour_rates(id,tour_id,valid_from,valid_to,cost,sale_price,active) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",[tmRateCrypto.randomUUID(),d.tourId,v.validFrom,v.validTo,v.cost,v.salePrice,v.active]);return {rate:tmRateDto(r.rows[0])};
 }));
 app.put('/api/tour-rates/:id',(req,res)=>tmRateTxn(req,res,async c=>{
- await tmRateManualPermission(req,'tours.edit');const v=tmRateInput(req.body||{}),id=req.params.id;
+ await tmRateManualPermission(c,req,'tours.edit');const v=tmRateInput(req.body||{}),id=req.params.id;
  const old=(await c.query("SELECT * FROM tour_rates WHERE id=$1",[id])).rows[0];if(!old)throw tmRateError('Tarifa no encontrada.',404);
  await tmRateNoOverlap(c,old.tour_id,v,id);
  const r=await c.query("UPDATE tour_rates SET valid_from=$1,valid_to=$2,cost=$3,sale_price=$4,active=$5,updated_at=NOW() WHERE id=$6 RETURNING *",[v.validFrom,v.validTo,v.cost,v.salePrice,v.active,id]);return {rate:tmRateDto(r.rows[0])};
 }));
 app.patch('/api/tour-rates/:id/status',(req,res)=>tmRateTxn(req,res,async c=>{
- await tmRateManualPermission(req,'tours.edit');const active=req.body?.active,id=req.params.id;if(typeof active!=='boolean')throw tmRateError('Estado inválido.');
+ await tmRateManualPermission(c,req,'tours.edit');const active=req.body?.active,id=req.params.id;if(typeof active!=='boolean')throw tmRateError('Estado inválido.');
  const old=(await c.query("SELECT * FROM tour_rates WHERE id=$1",[id])).rows[0];if(!old)throw tmRateError('Tarifa no encontrada.',404);
  await tmRateNoOverlap(c,old.tour_id,{...tmRateDto(old),active},id);
  const r=await c.query("UPDATE tour_rates SET active=$1,updated_at=NOW() WHERE id=$2 RETURNING *",[active,id]);return {rate:tmRateDto(r.rows[0])};
 }));
 app.post('/api/tours/manual',(req,res)=>tmRateTxn(req,res,async c=>{
- const d=req.body||{},id=d.id||null,name=String(d.name||'').trim();await tmRateManualPermission(req,id?'tours.edit':'tours.create');
+ const d=req.body||{},id=d.id||null,name=String(d.name||'').trim();await tmRateManualPermission(c,req,id?'tours.edit':'tours.create');
  if(!name||name.length>400)throw tmRateError('Ingrese un nombre válido.');
  const all=(await c.query("SELECT id,name FROM tours")).rows;
  if(all.some(x=>x.id!==id&&tmRateName(x.name)===tmRateName(name)))throw tmRateError('Ya existe un tour con ese nombre.',409);
@@ -2776,7 +2712,7 @@ async function getState(client) {
         FROM tour_rates tr
         WHERE tr.tour_id = t.id
           AND tr.active = TRUE
-          AND CURRENT_DATE BETWEEN tr.valid_from AND tr.valid_to
+          AND (NOW() AT TIME ZONE 'America/Costa_Rica')::date BETWEEN tr.valid_from AND tr.valid_to
         ORDER BY tr.valid_from DESC
         LIMIT 1
       ) rate ON TRUE
@@ -3501,6 +3437,7 @@ async function startServer() {
     await otherSalesReady;
     await salesControlReady;
     await tmCorrectionPrepareAudit();
+    await tmTourRatesReady;
     await tmRatePrepareImport();
     await reconcileSaleLinks();
 
