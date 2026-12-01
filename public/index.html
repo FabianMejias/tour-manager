@@ -1359,6 +1359,41 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(-
 @media(max-width:850px){#payPendingPanel .tm-pp-filters{grid-template-columns:1fr 1fr}#payPendingPanel .tm-pp-list-head,#payPendingPanel .pay-supplier summary{grid-template-columns:minmax(0,1fr) 74px 110px 18px;gap:6px;padding:8px}}
 @media(max-width:450px){#payPendingPanel .tm-pp-summary{grid-template-columns:1fr}#payPendingPanel .tm-pp-list-head,#payPendingPanel .pay-supplier summary{grid-template-columns:minmax(0,1fr) 48px 91px 15px}}
 </style>
+<style>
+#repAnalysis .tm-ar-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+#repAnalysis h3{margin:0 0 4px}#repAnalysis small{color:#64748b}
+#repAnalysis .tm-ar-filters{display:grid;grid-template-columns:repeat(5,minmax(125px,1fr));gap:9px;background:#f8fafc;border:1px solid #dbe5ec;border-radius:10px;padding:11px}
+#repAnalysis .tm-ar-filters label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:#475569;min-width:0}
+#repAnalysis .tm-ar-filters select,#repAnalysis .tm-ar-filters input{height:36px;width:100%;min-width:0;box-sizing:border-box;border:1px solid #cbd5e1;background:#fff;border-radius:7px;padding:5px 8px;font-size:12px}
+#repAnalysis .tm-ar-period{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 14px}#repAnalysis .tm-ar-period button{font-size:12px;padding:7px 10px}
+#repAnalysis .tm-ar-label{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-weight:750;font-size:14px;margin:12px 0 8px;color:#334155}
+#repAnalysis .tm-ar-label small{font-weight:400;font-size:11px}
+#repAnalysis .tm-ar-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+#repAnalysis .tm-ar-kpis>div{border:1px solid #dbe5ec;border-radius:9px;padding:10px;display:flex;flex-direction:column;gap:5px}
+#repAnalysis .tm-ar-kpis small{font-size:11px}#repAnalysis .tm-ar-kpis strong{font-size:19px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;color:#17374b}
+#repAnalysis .tm-ar-kpis>div:nth-last-child(-n+2) strong{color:#0f766e}
+#repAnalysis .tm-ar-pending{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid #fed7aa;border-radius:8px;padding:8px 10px;margin:10px 0;font-size:12px;color:#9a3412}
+#repAnalysis .tm-ar-pending strong{font-size:16px}
+#repAnalysis .tm-ar-warning{background:#fffbeb;color:#92400e;border:1px solid #fde68a;border-radius:8px;padding:9px;font-size:12px}
+#repAnalysis .tm-ar-scroll{overflow:auto;border:1px solid #e2e8f0;border-radius:8px}
+#repAnalysis .tm-ar-table{font-size:12px;width:100%;margin:0;border-collapse:collapse}
+#repAnalysis .tm-ar-scroll>.tm-ar-table{min-width:850px}
+#repAnalysis .tm-ar-table th,#repAnalysis .tm-ar-table td{padding:8px 9px;line-height:1.35;vertical-align:middle}
+#repAnalysis .tm-ar-table th{background:#eef4f7;color:#36566c;font-size:11px}
+#repAnalysis .tm-ar-num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+#repAnalysis .tm-ar-expand{border:0;background:transparent;padding:0;text-align:left;color:#0f766e;cursor:pointer;font-weight:700;font-size:12px;white-space:normal}
+#repAnalysis .tm-ar-detail{padding:10px;background:#f8fafc;border:1px solid #dbe5ec;border-radius:8px}
+#repAnalysis .tm-ar-detail-title{font-size:12px;font-weight:750;margin-bottom:7px}
+#repAnalysis .tm-ar-docs{margin-top:10px}#repAnalysis .tm-ar-docs summary{cursor:pointer;color:#0f766e;font-size:12px;font-weight:700;padding:8px 0}
+#repAnalysis .tm-ar-total td,#repAnalysis .tm-ar-total th{background:#e8f1f5;font-weight:700}
+#repAnalysis .tm-ar-negative{color:#b45309!important}
+#repAnalysis .tm-ar-chart{margin-top:16px;border:1px solid #dbe5ec;border-radius:10px;padding:8px 14px 14px}
+#repAnalysis .tm-ar-bar-row{display:grid;grid-template-columns:minmax(160px,1.2fr) minmax(90px,2fr) 100px;gap:10px;align-items:center;margin:8px 0;font-size:12px}
+#repAnalysis .tm-ar-bar-row b{text-align:right}#repAnalysis .tm-ar-bar-track{height:10px;background:#e8eff2;border-radius:4px}
+#repAnalysis .tm-ar-bar-track div{height:100%;background:#0f766e;border-radius:4px}#repAnalysis .tm-ar-bar-track .negative{background:#c2410c}
+@media(max-width:1100px){#repAnalysis .tm-ar-filters{grid-template-columns:repeat(3,minmax(0,1fr))}#repAnalysis .tm-ar-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:650px){#repAnalysis .tm-ar-filters,#repAnalysis .tm-ar-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}#repAnalysis .tm-ar-bar-row{grid-template-columns:minmax(90px,1fr) 1fr 80px}}
+</style>
 </head>
 <body><div id="tm-auth-screen" style="display:none;position:fixed;inset:0;background:#f4f6f8;z-index:9999;align-items:center;justify-content:center;padding:20px">
   <div style="background:#fff;border:1px solid #ddd;border-radius:14px;padding:28px;width:min(430px,100%);box-shadow:0 10px 30px #0001">
@@ -9493,49 +9528,22 @@ function reports(){return `
 </div>
 
 <div id="repAnalysis" class="report card" style="display:none">
-  <div style="margin-bottom:18px">
-    <h3 style="margin-bottom:4px">Análisis configurable</h3>
-    <small style="color:#64748b">Compare el desempeño por tour, proveedor, vendedor o cliente.</small>
-  </div>
-
-  <div class="filters">
-    <div class="field"><label>Desde</label><input id="rAFrom" type="date"></div>
-    <div class="field"><label>Hasta</label><input id="rATo" type="date"></div>
-
-    <div class="field">
-      <label>Agrupar por</label>
-      <select id="rGroup">
-        <option value="tour">Tour</option>
-        <option value="supplier">Proveedor</option>
-        <option value="seller">Vendedor</option>
-        <option value="client">Cliente</option>
-      </select>
-    </div>
-
-    <div class="field">
-      <label>Ordenar</label>
-      <select id="rOrder">
-        <option value="desc">Mayor a menor</option>
-        <option value="asc">Menor a mayor</option>
-      </select>
-    </div>
-
-    <div class="field">
-      <label>Límite</label>
-      <select id="rLimit">
-        <option value="5">5</option>
-        <option value="10">10</option>
-        <option value="25">25</option>
-        <option value="all">Todos</option>
-      </select>
-    </div>
-
-    <button class="secondary" onclick="renderReports()">Actualizar</button>
-    <button class="secondary" onclick="exportAnalysis()">Excel</button>
-  </div>
-
-  <div id="analysisResult"></div>
+ <div class="tm-ar-heading"><div><h3>Análisis de rentabilidad</h3><small>Fecha de servicio · Ventas netas de descuentos y costos sin IVA · USD</small></div><button class="secondary" onclick="exportAnalysis()">Excel</button></div>
+ <div class="tm-ar-filters">
+ <label>Desde<input id="rAFrom" type="date" onchange="renderAnalysisReport()"></label>
+ <label>Hasta<input id="rATo" type="date" onchange="renderAnalysisReport()"></label>
+ <label>Agrupar por<select id="rGroup" onchange="renderAnalysisReport()"><option value="tour">Tour</option><option value="supplier">Proveedor</option><option value="seller">Vendedor</option><option value="client">Cliente</option></select></label>
+ <label>Proveedor<select id="rASupplier" onchange="renderAnalysisReport()"><option value="">Todos</option>${db.suppliers.slice().sort((a,b)=>a.name.localeCompare(b.name,'es')).map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label>
+ <label>Tour<select id="rATour" onchange="renderAnalysisReport()"><option value="">Todos</option>${db.tours.slice().sort((a,b)=>a.name.localeCompare(b.name,'es')).map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label>
+ <label>Facturación<select id="rABilling" onchange="renderAnalysisReport()"><option value="">Todas</option><option value="invoiced">Facturadas</option><option value="pending">Pendientes de facturar</option></select></label>
+ <label>Ordenar por<select id="rAMetric" onchange="renderAnalysisReport()"><option value="services">Servicios</option><option value="pax">Pasajeros</option><option value="sales">Ventas</option><option value="cost">Costo facturado</option><option value="pending">Costo pendiente</option><option value="margin">Margen USD</option><option value="percent">Margen %</option></select></label>
+ <label>Orden<select id="rOrder" onchange="renderAnalysisReport()"><option value="desc">Mayor a menor</option><option value="asc">Menor a mayor</option></select></label>
+ <label>Límite<select id="rLimit" onchange="renderAnalysisReport()"><option value="5">5</option><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="all">Todos</option></select></label>
+ </div>
+ <div class="tm-ar-period"><button class="secondary" onclick="tmAnalysisPeriod('month')">Este mes</button><button class="secondary" onclick="tmAnalysisPeriod('previous')">Mes anterior</button><button class="secondary" onclick="tmAnalysisPeriod('year')">Este año</button><button class="secondary" onclick="tmAnalysisPeriod('all')">Todas las fechas</button><button class="primary" onclick="renderAnalysisReport()">Actualizar</button></div>
+ <div id="analysisResult"></div>
 </div>`}
+
 
 function reportTab(which){
   document.querySelectorAll('.report').forEach(x=>x.style.display='none');
@@ -9814,173 +9822,175 @@ function sellerReportRows(){
 
 }
 
-function analysisReportData(
-  from,
-  to,
-  group,
-  direction,
-  limit
-){
 
-  const orders=db.orders.filter(o=>{
-
-    const d=dateOnly(o.serviceDate);
-
-    return (o.status||'active')!=='cancelled'
-      &&(!from||d>=from)
-      &&(!to||d<=to);
-
-  });
-
-  const map={};
-
-
-  orders.forEach(o=>{
-
-    const items=tmOrderItems(o);
-
-    const serviceRows=
-      items.length
-        ? items.map(item=>({
-            tour:tmOrderItemName(item)||'Servicio',
-            pax:Number(item.quantity||0),
-            cost:Number(item.subtotal||0)
-          }))
-        : [{
-            tour:o.tour||'',
-            pax:Number(o.pax||0),
-            cost:Number(o.subtotal||0)
-          }];
-
-    const sale=reportSaleForOrder(o);
-
-    const saleAmount=
-      sale
-        ? Number(sale.subtotal||0)-
-          Number(sale.discountAmount||0)
-        : 0;
-
-
-    // --------------------------------------------------------
-    // AGRUPAR POR TOUR
-    //
-    // Cada línea real es un servicio independiente.
-    // Una venta solo puede atribuirse directamente al tour
-    // cuando la OC tiene un único servicio.
-    //
-    // Las OCs multi-servicio todavía no son facturables,
-    // por lo que no inventamos distribución de ventas.
-    // --------------------------------------------------------
-
-    if(group==='tour'){
-
-      serviceRows.forEach(row=>{
-
-        const key=row.tour||'Sin servicio';
-
-        if(!map[key]){
-          map[key]={
-            name:key,
-            services:0,
-            pax:0,
-            sales:0,
-            cost:0
-          };
-        }
-
-        map[key].services++;
-        map[key].pax+=row.pax;
-        map[key].cost+=row.cost;
-
-        if(serviceRows.length===1){
-          map[key].sales+=saleAmount;
-        }
-
-      });
-
-      return;
-    }
-
-
-    // --------------------------------------------------------
-    // PROVEEDOR / VENDEDOR / CLIENTE
-    //
-    // Servicios, pasajeros y costos se suman por líneas.
-    // La venta de la OC se suma UNA SOLA VEZ.
-    // --------------------------------------------------------
-
-    const key=
-      group==='supplier'
-        ? supplier(o.supplierId)
-        : group==='seller'
-          ? o.seller
-          : o.client;
-
-    const safeKey=key||'Sin información';
-
-    if(!map[safeKey]){
-      map[safeKey]={
-        name:safeKey,
-        services:0,
-        pax:0,
-        sales:0,
-        cost:0
-      };
-    }
-
-    map[safeKey].services+=serviceRows.length;
-
-    map[safeKey].pax+=serviceRows.reduce(
-      (sum,row)=>sum+row.pax,
-      0
-    );
-
-    map[safeKey].cost+=serviceRows.reduce(
-      (sum,row)=>sum+row.cost,
-      0
-    );
-
-    map[safeKey].sales+=saleAmount;
-
-  });
-
-
-  let rows=Object.values(map).sort(
-    (a,b)=>
-      direction==='desc'
-        ? b.services-a.services
-        : a.services-b.services
-  );
-
-
-  if(limit!=='all'){
-    rows=rows.slice(0,Number(limit)||5);
-  }
-
-
-  const totals=rows.reduce(
-    (a,row)=>({
-      services:a.services+row.services,
-      pax:a.pax+row.pax,
-      sales:a.sales+row.sales,
-      cost:a.cost+row.cost
-    }),
-    {
-      services:0,
-      pax:0,
-      sales:0,
-      cost:0
-    }
-  );
-
-
-  return {
-    rows,
-    totals
-  };
-
+/* Una sola fuente de datos por OC y tour para todas las agrupaciones. */
+function tmAnalysisCents(v){const n=Number(v||0);return Number.isFinite(n)?Math.round(n*100):0;}
+function tmAnalysisKey(id,name){return id?'id:'+id:'name:'+tmOrderSearchText(name||'Sin servicio');}
+function tmAnalysisAllocate(total,weights){
+ const sum=weights.reduce((a,b)=>a+b,0);
+ if(!sum)return weights.map(()=>0);
+ const sign=total<0?-1:1,n=Math.abs(total);
+ const raw=weights.map(w=>n*w/sum),out=raw.map(Math.floor);
+ let left=n-out.reduce((a,b)=>a+b,0);
+ const rank=raw.map((v,i)=>({i,rest:v-out[i]})).sort((a,b)=>b.rest-a.rest||a.i-b.i);
+ for(let k=0;k<left;k++)out[rank[k%rank.length].i]++;
+ return out.map(x=>x*sign);
 }
-
+function tmAnalysisBase(from,to){
+ const result=[],seenSales=new Set();
+ const orders=db.orders.filter(o=>(o.status||'active')!=='cancelled'&&(!from||dateOnly(o.serviceDate)>=from)&&(!to||dateOnly(o.serviceDate)<=to));
+ for(const o of orders){
+  const sale=reportSaleForOrder(o),buckets=new Map();
+  const items=tmOrderItems(o);
+  const source=items.length?items:[{tourId:o.tourId,tour:o.tour,quantity:o.pax,subtotal:o.subtotal}];
+  for(const item of source){
+   const name=tmOrderItemName(item)||'Sin servicio',key=tmAnalysisKey(item.tourId,name);
+   if(!buckets.has(key))buckets.set(key,{order:o,sale,tourId:item.tourId||'',tour:name,services:0,pax:0,salesC:0,costC:0,pendingC:0,review:false});
+   const r=buckets.get(key);
+   r.services++;r.pax+=Number(item.quantity||0);
+   if(sale)r.costC+=tmAnalysisCents(item.subtotal);
+   else r.pendingC+=tmAnalysisCents(item.subtotal);
+  }
+  const rows=[...buckets.values()];
+  const mark=()=>rows.forEach(r=>r.review=true);
+  if(rows.reduce((n,r)=>n+r.costC+r.pendingC,0)!==tmAnalysisCents(o.subtotal))mark();
+  if(sale){
+   const net=tmAnalysisCents(sale.subtotal)-tmAnalysisCents(sale.discountAmount);
+   const unassigned=amount=>{
+    mark();
+    if(amount)rows.push({order:o,sale,tourId:'',tour:'Ingresos sin asignar a tour',services:0,pax:0,salesC:amount,costC:0,pendingC:0,review:true,unassigned:true});
+   };
+   if(seenSales.has(sale.id)){mark();}
+   else{
+    seenSales.add(sale.id);
+    const lines=Array.isArray(sale.items)?sale.items:[];
+    if(!lines.length){
+     if(buckets.size===1){
+      const r=rows[0];
+      if(sale.tourId&&r.tourId&&sale.tourId!==r.tourId)unassigned(net);
+      else r.salesC+=net;
+     }else unassigned(net);
+    }else{
+     const weights=lines.map(x=>tmAnalysisCents(x.subtotal??(Number(x.quantity||0)*Number(x.unitPrice||0))));
+     const gross=weights.reduce((a,b)=>a+b,0);
+     if(weights.some(x=>x<0)||net<0||(!gross&&net!==0)||Math.abs(gross-tmAnalysisCents(sale.subtotal))>1){unassigned(net);}
+     else{
+      const allocations=tmAnalysisAllocate(net,weights);
+      const matched=new Set();
+      let unmatched=0,hasUnmatched=false;
+      lines.forEach((line,i)=>{
+       const name=line.tour||line.description||'Sin servicio';
+       let key=tmAnalysisKey(line.tourId,name);
+       let r=buckets.get(key);
+       if(!r&&!line.tourId){
+        const candidates=[...buckets.values()].filter(x=>tmOrderSearchText(x.tour)===tmOrderSearchText(name));
+        if(candidates.length===1){r=candidates[0];key=tmAnalysisKey(r.tourId,r.tour);}
+       }
+       if(!r){unmatched+=allocations[i];hasUnmatched=true;return;}
+       matched.add(key);r.salesC+=allocations[i];
+      });
+      if(hasUnmatched)unassigned(unmatched);
+      if(matched.size!==buckets.size)mark();
+     }
+    }
+   }
+  }
+  result.push(...rows);
+ }
+ return result;
+}
+function tmAnalysisSum(rows){
+ const r=rows.reduce((a,x)=>({services:a.services+x.services,pax:a.pax+x.pax,salesC:a.salesC+x.salesC,costC:a.costC+x.costC,pendingC:a.pendingC+x.pendingC,review:a.review||x.review}),{services:0,pax:0,salesC:0,costC:0,pendingC:0,review:false});
+ return {...r,sales:r.salesC/100,cost:r.costC/100,pending:r.pendingC/100,margin:(r.salesC-r.costC)/100,percent:r.salesC?(r.salesC-r.costC)/r.salesC*100:null};
+}
+function tmAnalysisGroup(rows,group){
+ const m=new Map();
+ for(const r of rows){
+  const o=r.order;
+  let name,id;
+  if(group==='tour'){name=r.tour;id=r.unassigned?'unassigned':tmAnalysisKey(r.tourId,r.tour);}
+  else if(group==='supplier'){name=supplier(o.supplierId);id=o.supplierId;}
+  else if(group==='seller'){name=o.seller;id=o.sellerId;}
+  else {name=o.client||o.customerName;id=o.clientId;}
+  name=name||'Sin información';id=id||'name:'+name;
+  if(!m.has(id))m.set(id,{name,details:[]});
+  m.get(id).details.push(r);
+ }
+ return [...m.values()].map(r=>({...r,...tmAnalysisSum(r.details)}));
+}
+function analysisReportData(from,to,group,direction,limit,opts={}){
+ const details=(from&&to&&from>to?[]:tmAnalysisBase(from,to)).filter(r=>
+  (!opts.supplierId||r.order.supplierId===opts.supplierId)&&
+  (!opts.tourId||r.tourId===opts.tourId)&&
+  (!opts.billing||(opts.billing==='invoiced'?!!r.sale:!r.sale))
+ );
+ const totals=tmAnalysisSum(details);
+ const allRows=tmAnalysisGroup(details,group);
+ const metric=opts.metric||'services';
+ const score=x=>Number(x[metric]??0);
+ allRows.sort((a,b)=>{
+  if(metric==='percent'&&(a.percent===null||b.percent===null))return a.percent===b.percent?a.name.localeCompare(b.name,'es'):a.percent===null?1:-1;
+  return (direction==='asc'?1:-1)*(score(a)-score(b))||a.name.localeCompare(b.name,'es');
+ });
+ const rows=limit==='all'?allRows:allRows.slice(0,Number(limit)||5);
+ return {rows,allRows,details,totals,subtotal:tmAnalysisSum(rows),reviewOrders:new Set(details.filter(r=>r.review).map(r=>r.order.id)).size};
+}
+function tmAnalysisFilters(){
+ return {from:$('rAFrom')?.value||'',to:$('rATo')?.value||'',group:$('rGroup')?.value||'tour',direction:$('rOrder')?.value||'desc',limit:$('rLimit')?.value||'5',opts:{supplierId:$('rASupplier')?.value||'',tourId:$('rATour')?.value||'',billing:$('rABilling')?.value||'',metric:$('rAMetric')?.value||'services'}};
+}
+function tmAnalysisQuery(){
+ const f=tmAnalysisFilters();
+ return analysisReportData(f.from,f.to,f.group,f.direction,f.limit,f.opts);
+}
+function tmAnalysisPeriod(mode){
+ const today=tmPayPendingDate(),[y,m]=today.split('-').map(Number);
+ const iso=(year,month,day)=>new Date(Date.UTC(year,month,day)).toISOString().slice(0,10);
+ const range=mode==='month'?[iso(y,m-1,1),iso(y,m,0)]:mode==='previous'?[iso(y,m-2,1),iso(y,m-1,0)]:mode==='year'?[iso(y,0,1),iso(y,11,31)]:['',''];
+ $('rAFrom').value=range[0];$('rATo').value=range[1];renderAnalysisReport();
+}
+function tmAnalysisPct(r){return r.percent===null?'—':r.percent.toFixed(2)+'%';}
+function tmAnalysisCells(r){
+ return `<td class="tm-ar-num">${r.services}</td><td class="tm-ar-num">${r.pax}</td><td class="tm-ar-num">${money(r.sales)}</td><td class="tm-ar-num">${money(r.cost)}</td><td class="tm-ar-num">${money(r.pending)}</td><td class="tm-ar-num ${r.margin<0?'tm-ar-negative':''}"><b>${money(r.margin)}</b></td><td class="tm-ar-num">${tmAnalysisPct(r)}</td>`;
+}
+function tmAnalysisDetails(r,group){
+ const inner=group==='tour'?'supplier':'tour';
+ const split=tmAnalysisGroup(r.details,inner).sort((a,b)=>b.services-a.services||a.name.localeCompare(b.name,'es'));
+ return `<div class="tm-ar-detail">
+ <div class="tm-ar-detail-title">Desglose por ${inner==='tour'?'tour':'proveedor'}</div>
+ <table class="tm-ar-table"><thead><tr><th>${inner==='tour'?'Tour':'Proveedor'}</th><th>Serv.</th><th>Pax</th><th>Ventas</th><th>Costo fact.</th><th>Costo pend.</th><th>Margen</th><th>%</th></tr></thead><tbody>
+ ${split.map(x=>`<tr><td>${esc(x.name)}${x.review?' <small>· Revisar</small>':''}</td>${tmAnalysisCells(x)}</tr>`).join('')}
+ </tbody></table>
+ <details class="tm-ar-docs"><summary>Consultar detalle de OC y facturas (${new Set(r.details.map(x=>x.order.id)).size} OC)</summary>
+ <div style="overflow:auto"><table class="tm-ar-table"><thead><tr><th>OC / fecha</th><th>Cliente</th><th>Servicio / proveedor</th><th>Pax</th><th>Venta</th><th>Costo</th><th>Facturación</th><th>Documentos</th></tr></thead><tbody>
+ ${r.details.slice().sort((a,b)=>dateOnly(a.order.serviceDate).localeCompare(dateOnly(b.order.serviceDate))).map(x=>`<tr><td><b>${esc(tmCompactNumber(x.order.number))}</b><br><small>${esc(displayServiceDate(x.order.serviceDate))}</small></td><td>${esc(x.order.customerName)}</td><td>${esc(x.tour)}<br><small>${esc(supplier(x.order.supplierId))}</small></td><td class="tm-ar-num">${x.pax}</td><td class="tm-ar-num">${money(x.salesC/100)}</td><td class="tm-ar-num">${money((x.costC+x.pendingC)/100)}</td><td>${x.sale?'Facturada':'Pendiente'}${x.review?'<br><small>Por conciliar</small>':''}</td><td>${reportDocuments(x.order,x.sale)}</td></tr>`).join('')}
+ </tbody></table></div></details></div>`;
+}
+function renderAnalysisReport(){
+ const host=$('analysisResult');if(!host)return;
+ const f=tmAnalysisFilters();
+ if(f.from&&f.to&&f.from>f.to){host.innerHTML='<div class="empty">La fecha desde no puede ser posterior a la fecha hasta.</div>';return;}
+ const a=analysisReportData(f.from,f.to,f.group,f.direction,f.limit,f.opts),t=a.totals;
+ const caption=f.group==='tour'?'Tour':f.group==='supplier'?'Proveedor':f.group==='seller'?'Vendedor':'Cliente';
+ const metrics=[['Servicios',t.services],['Pasajeros',t.pax],['Ventas sin IVA',money(t.sales)],['Costos facturados sin IVA',money(t.cost)],['Margen bruto facturado',money(t.margin)],['Margen %',tmAnalysisPct(t)]];
+ const chart=a.allRows.slice().sort((x,y)=>Math.abs(y.margin)-Math.abs(x.margin)).slice(0,8);
+ const max=Math.max(1,...chart.map(x=>Math.abs(x.margin)));
+ host.innerHTML=`<div class="tm-ar-label">Totales generales del período <small>Todos los resultados filtrados, sin importar el límite · USD</small></div>
+ <div class="tm-ar-kpis">${metrics.map(([name,value])=>`<div><small>${name}</small><strong>${value}</strong></div>`).join('')}</div>
+ <div class="tm-ar-pending"><span>Costos de OC pendientes de facturar (sin IVA)</span><strong>${money(t.pending)}</strong><small>No se descuentan del margen facturado.</small></div>
+ ${a.reviewOrders?`<div class="tm-ar-warning">${a.reviewOrders} OC requieren conciliación de detalle. Los ingresos no asignables se muestran por separado; los márgenes de grupos afectados son provisionales.</div>`:''}
+ ${a.rows.length?`<div class="tm-ar-label">Detalle de resultados <small>${a.rows.length} de ${a.allRows.length} grupos · Pulse un nombre para desplegar</small></div>
+ <div class="tm-ar-scroll"><table class="tm-ar-table"><thead><tr><th>${caption}</th><th>Servicios</th><th>Pax</th><th>Ventas sin IVA</th><th>Costo facturado</th><th>Costo pendiente</th><th>Margen</th><th>Margen %</th></tr></thead><tbody>
+ ${a.rows.map((r,i)=>`<tr class="tm-ar-group"><td><button class="tm-ar-expand" type="button" aria-expanded="false" onclick="tmAnalysisToggle(${i},this)">▸ ${esc(r.name)}</button>${r.review?'<small class="tm-ar-negative"> · Revisar</small>':''}</td>${tmAnalysisCells(r)}</tr><tr id="tmArDetail${i}" style="display:none"><td colspan="8">${tmAnalysisDetails(r,f.group)}</td></tr>`).join('')}
+ <tr class="tm-ar-total"><th>Subtotal visible</th>${tmAnalysisCells(a.subtotal)}</tr>
+ <tr class="tm-ar-total"><th>Total general</th>${tmAnalysisCells(t)}</tr>
+ </tbody></table></div>
+ <div class="tm-ar-chart"><div class="tm-ar-label">Margen bruto por ${caption.toLowerCase()} <small>Hasta 8 grupos por magnitud del margen · USD</small></div>
+ ${chart.map(r=>`<div class="tm-ar-bar-row"><span>${esc(r.name)}</span><div class="tm-ar-bar-track"><div class="${r.margin<0?'negative':''}" style="width:${Math.abs(r.margin)/max*100}%"></div></div><b>${money(r.margin)}</b></div>`).join('')}</div>`:'<div class="empty">No hay resultados para estos filtros.</div>'}`;
+}
+function tmAnalysisToggle(i,btn){
+ const row=$('tmArDetail'+i);if(!row)return;const open=row.style.display==='none';
+ row.style.display=open?'':'none';btn.setAttribute('aria-expanded',String(open));btn.textContent=(open?'▾':'▸')+btn.textContent.slice(1);
+}
 
 function renderReports(){
   if(!$('futureResult'))return;
@@ -10189,106 +10199,7 @@ const sellerRows=sellerReportRows();
     </div>`
     :'<div class="empty">No hay ventas para el rango indicado.</div>';
 
-  const af=$('rAFrom')?.value||'';
-
-  const at=$('rATo')?.value||'';
-
-  const g=$('rGroup')?.value||'tour';
-
-  const ord=$('rOrder')?.value||'desc';
-
-  const lim=$('rLimit')?.value||'5';
-
-
-  const analysis=
-    analysisReportData(
-      af,
-      at,
-      g,
-      ord,
-      lim
-    );
-
-  const ar=analysis.rows;
-
-  const analysisTotals=
-    analysis.totals;
-
-
-  $('analysisResult').innerHTML=ar.length?`
-
-    <div class="cards" style="grid-template-columns:repeat(5,minmax(0,1fr));margin:18px 0 14px">
-
-      <div class="card">
-        <small>Servicios</small>
-        <div class="metric">${analysisTotals.services}</div>
-      </div>
-
-      <div class="card">
-        <small>Pasajeros</small>
-        <div class="metric">${analysisTotals.pax}</div>
-      </div>
-
-      <div class="card">
-        <small>Ventas sin IVA</small>
-        <div class="metric">${money(analysisTotals.sales)}</div>
-      </div>
-
-      <div class="card">
-        <small>Costos sin IVA</small>
-        <div class="metric">${money(analysisTotals.cost)}</div>
-      </div>
-
-      <div class="card">
-        <small>Margen</small>
-        <div class="metric">${money(analysisTotals.sales-analysisTotals.cost)}</div>
-      </div>
-
-    </div>
-
-
-    <div style="overflow-x:auto">
-
-      <table>
-
-        <tr>
-          <th>${g==='tour'?'Tour':g==='supplier'?'Proveedor':g==='seller'?'Vendedor':'Cliente'}</th>
-          <th>Servicios</th>
-          <th>Pax</th>
-          <th>Ventas sin IVA</th>
-          <th>Costos sin IVA</th>
-          <th>Margen</th>
-        </tr>
-
-        ${ar.map(x=>`
-
-          <tr>
-            <td>${esc(x.name||'-')}</td>
-            <td>${x.services}</td>
-            <td>${x.pax}</td>
-            <td>${money(x.sales)}</td>
-            <td>${money(x.cost)}</td>
-            <td>${money(x.sales-x.cost)}</td>
-          </tr>
-
-        `).join('')}
-
-        <tr>
-          <th>TOTAL</th>
-          <th>${analysisTotals.services}</th>
-          <th>${analysisTotals.pax}</th>
-          <th>${money(analysisTotals.sales)}</th>
-          <th>${money(analysisTotals.cost)}</th>
-          <th>${money(analysisTotals.sales-analysisTotals.cost)}</th>
-        </tr>
-
-      </table>
-
-    </div>`
-
-    :'<div class="empty">No hay datos.</div>';
-
-
+  renderAnalysisReport();
 }
 
 function toExcel(rows,file,totals=null){if(!rows.length)return alert('No hay datos para exportar.');if(typeof XLSX==='undefined')return alert('No se pudo cargar el generador de Excel. Recargue la página e inténtelo nuevamente.');const data=rows.map(r=>({...r}));if(totals)data.push(totals);const ws=XLSX.utils.json_to_sheet(data);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Reporte');XLSX.writeFile(wb,file)}
@@ -10427,73 +10338,22 @@ function exportSeller(){
   toExcel(rows,'vendedores_comisiones.xlsx',totals);
 }
 
+
 function exportAnalysis(){
-
-  const f=$('rAFrom')?.value||'';
-
-  const t=$('rATo')?.value||'';
-
-  const g=$('rGroup')?.value||'tour';
-
-  const ord=$('rOrder')?.value||'desc';
-
-  const lim=$('rLimit')?.value||'5';
-
-
-  const analysis=
-    analysisReportData(
-      f,
-      t,
-      g,
-      ord,
-      lim
-    );
-
-
-  const out=analysis.rows.map(x=>({
-
-    Nombre:x.name,
-
-    Servicios:x.services,
-
-    Pasajeros:x.pax,
-
-    VentasSinIVA:x.sales,
-
-    CostosSinIVA:x.cost,
-
-    Margen:x.sales-x.cost
-
-  }));
-
-
-  const totals={
-
-    Nombre:'TOTAL',
-
-    Servicios:analysis.totals.services,
-
-    Pasajeros:analysis.totals.pax,
-
-    VentasSinIVA:analysis.totals.sales,
-
-    CostosSinIVA:analysis.totals.cost,
-
-    Margen:
-      analysis.totals.sales-
-      analysis.totals.cost
-
-  };
-
-
-  toExcel(
-    out,
-    'analisis_tours_proveedores.xlsx',
-    totals
-  );
-
+ const f=tmAnalysisFilters();
+ if(f.from&&f.to&&f.from>f.to)return alert('Revise el rango de fechas.');
+ const a=tmAnalysisQuery();
+ if(!a.details.length)return alert('No hay datos para exportar.');
+ if(typeof XLSX==='undefined')return alert('No se pudo cargar el generador de Excel.');
+ const record=(name,r)=>({Nombre:name,Servicios:r.services,Pasajeros:r.pax,VentasSinIVA_USD:r.sales,CostosFacturadosSinIVA_USD:r.cost,CostosPendientesSinIVA_USD:r.pending,MargenFacturado_USD:r.margin,MargenPorcentaje:r.percent===null?'':Number(r.percent.toFixed(2)),Conciliacion:r.review?'Revisar':''});
+ const wb=XLSX.utils.book_new();
+ const add=(name,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),name);
+ add('Resumen',[{Desde:f.from||'Sin límite',Hasta:f.to||'Sin límite',Agrupacion:f.group,Proveedor:f.opts.supplierId?supplier(f.opts.supplierId):'Todos',Tour:f.opts.tourId?db.tours.find(t=>t.id===f.opts.tourId)?.name:'Todos',Facturacion:f.opts.billing||'Todas',Moneda:'USD',OCporConciliar:a.reviewOrders,...record('TOTAL GENERAL',a.totals)},record('SUBTOTAL VISIBLE',a.subtotal)]);
+ add('Resultados visibles',[...a.rows.map(r=>record(r.name,r)),record('SUBTOTAL VISIBLE',a.subtotal)]);
+ add('Todos los grupos',[...a.allRows.map(r=>record(r.name,r)),record('TOTAL GENERAL',a.totals)]);
+ add('Detalle OC y facturas',a.details.map(r=>({OC:r.order.number,Factura:r.sale?.number||'',FechaServicio:dateOnly(r.order.serviceDate),Proveedor:supplier(r.order.supplierId),Tour:r.tour,Cliente:r.order.customerName,Vendedor:r.order.seller,Facturacion:r.sale?'Facturada':'Pendiente',...record(r.tour,tmAnalysisSum([r]))})));
+ XLSX.writeFile(wb,'analisis_rentabilidad_tours.xlsx');
 }
-
 
 function clients(){return listView('Clientes','client',db.clients.map(c=>[c.name,c.type||'',c.phone||'',c.currency||'USD']),['Nombre','Tipo','Teléfono','Moneda'])}
 function suppliers(){return `<div class="toolbar"><h2>Proveedores</h2><button class="primary" onclick="simpleForm('supplier')">+ Nuevo proveedor</button></div><div class="card">${db.suppliers.length?`<table><tr><th>Proveedor</th><th>Contacto</th><th>Teléfono</th><th>Email</th><th>Acción</th></tr>${db.suppliers.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.contact||'')}</td><td>${esc(s.phone||'')}</td><td>${esc(s.email||'')}</td><td><button class="secondary" onclick="simpleForm('supplier','${s.id}')">Editar</button></td></tr>`).join('')}</table>`:'<div class="empty">No hay proveedores.</div>'}</div>`}
