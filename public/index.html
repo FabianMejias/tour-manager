@@ -1435,7 +1435,15 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(-
 .tm-ti-scroll small{color:#64748b}.tm-ti-check{display:flex;align-items:center;gap:8px;margin-top:9px;color:#334155;font-size:13px}.tm-ti-check input{width:auto}
 @media(max-width:600px){.tm-ti-list-stats,.tm-ti-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
-</head>
+<style>
+#modal .tm-oc-item-head,#modal .tm-oc-item{grid-template-columns:minmax(110px,1fr) 56px 88px 88px 80px 30px!important;gap:6px}
+#modal .tm-oc-item .oc-item-sale{width:100%;min-width:0;padding:6px;text-align:right;box-sizing:border-box}
+#modal .tm-oc-item .tm-oc-cost-wrap{min-width:0}
+#modal .tm-oc-item .tm-oc-item-service{min-width:0}
+#modal .tm-oc-item .tm-oc-item-total{font-size:11px}
+#modal #ocSaleTaxApply{width:auto}
+@media(max-width:850px){#modal .tm-oc-item-head{display:none!important}#modal .tm-oc-item{grid-template-columns:repeat(3,minmax(0,1fr))!important}#modal .tm-oc-item-service{grid-column:1/-1}#modal .tm-oc-item-total{grid-column:1/3}#modal .tm-oc-item .tm-oc-qty-wrap:before{content:'Cantidad'}#modal .tm-oc-item .tm-oc-cost-wrap:has(.oc-item-sale):before{content:'Venta USD'}#modal .tm-oc-item .tm-oc-cost-wrap:has(.oc-item-cost):before{content:'Costo USD'}#modal .tm-oc-item .tm-oc-cost-wrap{display:flex;flex-wrap:wrap}}
+</style></head>
 <body><div id="tm-auth-screen" style="display:none;position:fixed;inset:0;background:#f4f6f8;z-index:9999;align-items:center;justify-content:center;padding:20px">
   <div style="background:#fff;border:1px solid #ddd;border-radius:14px;padding:28px;width:min(430px,100%);box-shadow:0 10px 30px #0001">
     <h2 id="tm-auth-title" style="margin-top:0">Tour Manager</h2>
@@ -2992,8 +3000,9 @@ function orders(){
 
                                 <button
                                   onclick="previewOrder('${o.id}')">
-                                  Vista previa
+                                  OC proveedor / imprimir
                                 </button>
+                                ${!cancelled?`<button onclick="previewOrderCustomer('${o.id}')">OC cliente / imprimir</button>`:''}
 
                                 ${
                                   canEdit && !cancelled
@@ -3283,7 +3292,7 @@ async function tmOpenOrderCorrection(id){
    return tmCorrRow(x,price);
   }).join('');
   const history=(s.history||[]).map(a=>'<details class="tm-corr-audit-entry"><summary>'+esc(new Date(a.changed_at).toLocaleDateString('es-CR',{timeZone:'America/Costa_Rica'}))+' · '+esc(new Date(a.changed_at).toLocaleTimeString('es-CR',{timeZone:'America/Costa_Rica'}))+' · '+esc(a.actor)+' · '+esc(a.reason)+'</summary><div>Antes: '+tmCorrLineSummary(a.before_state,'order')+' · OC '+money(a.before_state.order.total)+' / factura '+money(a.before_state.sale.total)+'</div><div>Factura anterior: '+tmCorrLineSummary(a.before_state,'sale')+'</div><div>Después: '+tmCorrLineSummary(a.after_state,'order')+' · OC '+money(a.after_state.order.total)+' / factura '+money(a.after_state.sale.total)+'</div></details>').join('');
-  modal('Modificar OC facturada · '+esc(tmCompactNumber(o.number)),'<div class="tm-corr"><div class="tm-corr-original"><div><b>OC '+esc(o.number)+'</b><small>'+tmCorrLineSummary(s,'order')+'</small><strong>'+money(o.total)+'</strong></div><div><b>Factura '+esc(v.number)+'</b><small>'+tmCorrLineSummary(s,'sale')+'</small><strong>'+money(v.total)+'</strong></div></div>'+(mismatched?'<div class="tm-corr-alert">Los servicios de la OC y factura actualmente no coinciden. Confirme cuál fue el servicio real antes de guardar. Se proponen los servicios actuales de la OC.</div>':'')+(s.paid?'<div class="tm-corr-alert">Proveedor ya pagado: se conservarán proveedor, moneda, subtotal, IVA y total del costo. Los cambios que alteren esos importes se rechazarán.</div>':'')+'<div class="tm-corr-grid"><label>Cliente<select id="tmCorrClient">'+tmCorrOptions(db.clients,o.client_id)+'</select></label><label>Nombre del pasajero<input id="tmCorrPassenger" value="'+esc(o.client_name)+'"></label><label>Proveedor<select id="tmCorrSupplier" '+(s.paid?'disabled':'')+'>'+tmCorrOptions(db.suppliers,o.supplier_id)+'</select></label><label>Vendedor<select id="tmCorrSeller">'+tmCorrOptions(db.sellers,o.seller_id)+'</select></label><label>Fecha de servicio<input type="date" id="tmCorrDate" value="'+esc(dateOnly(o.service_date))+'"></label><label>Hora<input type="time" id="tmCorrTime" value="'+esc(String(o.service_time||'').slice(0,5))+'"></label><label>Pickup<input id="tmCorrPlace" value="'+esc(o.pickup_place||'')+'"></label><label>Drop Off<input id="tmCorrDrop" value="'+esc(o.drop_off||'')+'"></label></div><h3>Servicios que quedarán en ambos documentos</h3><div id="tmCorrLines">'+rows+'</div><button class="secondary" onclick="tmCorrAdd()">+ Agregar servicio</button><div class="tm-corr-tax"><label><input type="checkbox" id="tmCorrTax" '+(Number(o.tax_rate)>0?'checked':'')+' onchange="tmCorrCalc()"> Aplicar IVA 13% a costos</label><small>Se conserva el descuento de la factura ('+esc(Number(v.discount_percent||0))+'%) y su IVA ('+esc(Number(v.tax_rate||0))+'%). Moneda: USD.</small></div><div id="tmCorrTotals" class="tm-corr-original"></div><div id="tmCorrReceiveNotice" class="tm-corr-alert" style="display:none"></div><label>Observaciones<textarea id="tmCorrNotes" rows="2">'+esc(o.notes||'')+'</textarea></label><label>Motivo obligatorio de la corrección<textarea id="tmCorrReason" maxlength="2000" rows="3" placeholder="Ej. Cliente solicitó cambio de tour a última hora"></textarea></label><label class="tm-corr-confirm"><input type="checkbox" id="tmCorrConfirm"> Confirmo que los servicios, cantidades y precios son correctos y revisaré cualquier corrección necesaria en GTI. Esta operación solo modifica los documentos internos.</label><details class="tm-corr-history"><summary>Historial de correcciones ('+(s.history||[]).length+')</summary>'+(history||'<p>No hay correcciones registradas.</p>')+'</details><div class="actions"><button class="secondary" onclick="closeModal()">Cancelar</button><button class="primary" onclick="tmCorrSave(this)">Confirmar corrección</button></div></div>');
+  modal('Modificar OC facturada · '+esc(tmCompactNumber(o.number)),'<div class="tm-corr"><div class="tm-corr-original"><div><b>OC '+esc(o.number)+'</b><small>'+tmCorrLineSummary(s,'order')+'</small><strong>'+money(o.total)+'</strong></div><div><b>Factura '+esc(v.number)+'</b><small>'+tmCorrLineSummary(s,'sale')+'</small><strong>'+money(v.total)+'</strong></div></div>'+(mismatched?'<div class="tm-corr-alert">Los servicios de la OC y factura actualmente no coinciden. Confirme cuál fue el servicio real antes de guardar. Se proponen los servicios actuales de la OC.</div>':'')+(s.paid?'<div class="tm-corr-alert">Proveedor ya pagado: se conservarán proveedor, moneda, subtotal, IVA y total del costo. Los cambios que alteren esos importes se rechazarán.</div>':'')+'<div class="tm-corr-grid"><label>Cliente<select id="tmCorrClient">'+tmCorrOptions(db.clients,o.client_id)+'</select></label><label>Nombre del pasajero<input id="tmCorrPassenger" value="'+esc(o.client_name)+'"></label><label>Proveedor<select id="tmCorrSupplier" '+(s.paid?'disabled':'')+'>'+tmCorrOptions(db.suppliers,o.supplier_id)+'</select></label><label>Vendedor<select id="tmCorrSeller">'+tmCorrOptions(db.sellers,o.seller_id)+'</select></label><label>Fecha de servicio<input type="date" id="tmCorrDate" value="'+esc(dateOnly(o.service_date))+'"></label><label>Hora<input type="time" id="tmCorrTime" value="'+esc(String(o.service_time||'').slice(0,5))+'"></label><label>Pickup<input id="tmCorrPlace" value="'+esc(o.pickup_place||'')+'"></label><label>Drop Off<input id="tmCorrDrop" value="'+esc(o.drop_off||'')+'"></label></div><h3>Servicios que quedarán en ambos documentos</h3><div id="tmCorrLines">'+rows+'</div><button class="secondary" onclick="tmCorrAdd()">+ Agregar servicio</button><div class="tm-corr-tax"><label><input type="checkbox" id="tmCorrTax" '+(Number(o.tax_rate)>0?'checked':'')+' onchange="tmCorrCalc()"> Aplicar IVA 13% a costos</label><label><input type="checkbox" id="tmCorrSaleTax" '+(Number(v.tax_rate)>0?'checked':'')+' onchange="tmCorrCalc()"> Aplicar IVA 13% a venta</label><label>Descuento cliente (%) <input type="number" id="tmCorrDiscount" min="0" max="100" step=".01" value="'+esc(Number(v.discount_percent||0))+'" oninput="tmCorrCalc()"></label><small>Moneda: USD. Los importes modificados requieren revisar GTI.</small></div><div id="tmCorrTotals" class="tm-corr-original"></div><div id="tmCorrReceiveNotice" class="tm-corr-alert" style="display:none"></div><label>Observaciones<textarea id="tmCorrNotes" rows="2">'+esc(o.notes||'')+'</textarea></label><label>Motivo obligatorio de la corrección<textarea id="tmCorrReason" maxlength="2000" rows="3" placeholder="Ej. Cliente solicitó cambio de tour a última hora"></textarea></label><label class="tm-corr-confirm"><input type="checkbox" id="tmCorrConfirm"> Confirmo que los servicios, cantidades y precios son correctos y revisaré cualquier corrección necesaria en GTI. Esta operación solo modifica los documentos internos.</label><details class="tm-corr-history"><summary>Historial de correcciones ('+(s.history||[]).length+')</summary>'+(history||'<p>No hay correcciones registradas.</p>')+'</details><div class="actions"><button class="secondary" onclick="closeModal()">Cancelar</button><button class="primary" onclick="tmCorrSave(this)">Confirmar corrección</button></div></div>');
   tmCorrCalc();
  }catch(e){alert(e.message);}
 }
@@ -3300,8 +3309,9 @@ function tmCorrCalc(){
   box.innerHTML='<small>Complete cantidades, costos y precios de todos los servicios para calcular los nuevos importes.</small>';$('tmCorrReceiveNotice').style.display='none';return;
  }
  const rate=$('tmCorrTax').checked?13:0;
- const cost=round(rows.reduce((a,x)=>a+round(x.quantity*x.unitCost),0)),costTax=round(rows.reduce((a,x)=>a+round(round(x.quantity*x.unitCost)*rate/100),0));
- const gross=round(rows.reduce((a,x)=>a+round(x.quantity*x.unitPrice),0)),net=round(gross-round(gross*Number(s.sale.discount_percent||0)/100)),total=round(net+round(net*Number(s.sale.tax_rate||0)/100));
+ const discount=$('tmCorrDiscount')?.value??String(s.sale.discount_percent||0);
+ if(!tmOCValidNumber(discount,0,100)||rows.some(x=>!tmOCValidNumber(x.quantity,.01,100000)||!tmOCValidNumber(x.unitCost,0,100000000)||!tmOCValidNumber(x.unitPrice,.01,100000000))){box.innerHTML='<small>Revise cantidades, costos, precios y descuento.</small>';$('tmCorrReceiveNotice').style.display='none';return;}
+ const costs=tmOCCostTotals(rows,rate),sales=tmOCSaleTotals(rows,Number(discount),$('tmCorrSaleTax')?.checked?13:0),cost=costs.subtotal,costTax=costs.tax,net=sales.taxableAmount,total=sales.total;
  box.innerHTML='<div><small>Nuevo costo total con IVA</small><strong>'+money(cost+costTax)+'</strong><small>Sin IVA: '+money(cost)+'</small></div><div><small>Nuevo total de factura</small><strong>'+money(total)+'</strong><small>Venta sin IVA: '+money(net)+'</small></div><div><small>Utilidad bruta sin IVA</small><strong>'+money(net-cost)+'</strong></div>';
  const warn=$('tmCorrReceiveNotice'),reset=s.sale.receive_status==='Recibido'&&round(total)!==round(Number(s.sale.total));
  warn.style.display=reset?'block':'none';warn.textContent=reset?'El importe cobrado cambia: la factura regresará a Pendiente para revisar el dinero.':'';
@@ -3311,11 +3321,11 @@ async function tmCorrSave(btn){
  const reason=$('tmCorrReason').value.trim(),lines=tmCorrCollect();
  if(reason.length<5)return alert('Ingrese el motivo de la corrección.');
  if(!$('tmCorrConfirm').checked)return alert('Confirme que revisó los servicios, importes y GTI.');
- if(lines.some(x=>!x.tourId||!Number.isFinite(x.quantity)||x.quantity<=0||!Number.isFinite(x.unitCost)||x.unitCost<0||!Number.isFinite(x.unitPrice)||x.unitPrice<=0))return alert('Revise los importes de todos los servicios.');
+ if(!tmOCValidNumber($('tmCorrDiscount')?.value,0,100)||lines.some(x=>!x.tourId||!tmOCValidNumber(x.quantity,.01,100000)||!tmOCValidNumber(x.unitCost,0,100000000)||!tmOCValidNumber(x.unitPrice,.01,100000000)))return alert('Revise los importes y el descuento. Use hasta dos decimales.');
  const order={clientId:$('tmCorrClient').value,customerName:$('tmCorrPassenger').value,supplierId:$('tmCorrSupplier').value,sellerId:$('tmCorrSeller').value,serviceDate:$('tmCorrDate').value,time:$('tmCorrTime').value,place:$('tmCorrPlace').value,dropOff:$('tmCorrDrop').value,notes:$('tmCorrNotes').value,taxRate:$('tmCorrTax').checked?13:0,currency:'USD',items:lines.map(x=>({tourId:x.tourId,quantity:x.quantity,unitCost:x.unitCost}))};
  btn.disabled=true;
  try{
-  const r=await fetch('/api/purchase-orders/'+encodeURIComponent(s.order.id)+'/correction',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:s.version,reason,confirmed:true,order,prices:lines.map(x=>x.unitPrice)})}),d=await r.json().catch(()=>({}));
+  const r=await fetch('/api/purchase-orders/'+encodeURIComponent(s.order.id)+'/correction',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:s.version,reason,confirmed:true,order,customerTaxRate:$('tmCorrSaleTax').checked?13:0,customerDiscount:Number($('tmCorrDiscount').value),prices:lines.map(x=>x.unitPrice)})}),d=await r.json().catch(()=>({}));
   if(!r.ok||!d.ok)throw Error(d.error||'No se pudo realizar la corrección.');
   tmCorrectionContext=null;closeModal();
   try{db=await loadDB();render();}catch(e){alert('Corrección guardada. Actualice la página antes de continuar.');return;}
@@ -4592,8 +4602,9 @@ function orderForm(id=null){
                   <div class="tm-oc-item-head">
                     <span>Servicio / Tour</span>
                     <span>Cantidad</span>
+                    <span>Venta unitaria</span>
                     <span>Costo unitario</span>
-                    <span style="text-align:right">Total</span>
+                    <span style="text-align:right">Costo total</span>
                     <span></span>
                   </div>
 
@@ -4603,8 +4614,8 @@ function orderForm(id=null){
 
                     ${
                       hasOrderItems
-                      ? o.items.map(item=>
-                          orderItemRowHTML(item)
+                      ? o.items.map((item,i)=>
+                          orderItemRowHTML({...item,unitSalePrice:o.customerQuote?.lines?.[i]?.unitPrice??''})
                         ).join('')
                       : orderItemRowHTML({
                           tourId:defaultTour?.id||'',
@@ -4642,7 +4653,7 @@ function orderForm(id=null){
                 </div>
 
                 <div class="tm-oc-form-card-subtitle">
-                  Tarifa del proveedor e impuestos
+                  Tarifas e impuestos independientes
                 </div>
               </div>
 
@@ -4680,17 +4691,14 @@ function orderForm(id=null){
                     Moneda
                   </label>
 
-                  <select id="ocCurrency">
+                  <select id="ocCurrency" ${o?.currency==='CRC'?'':'disabled'}>
 
                     <option
                       ${o?.currency!=='CRC'?'selected':''}>
                       USD
                     </option>
 
-                    <option
-                      ${o?.currency==='CRC'?'selected':''}>
-                      CRC
-                    </option>
+                    ${o?.currency==='CRC'?'<option selected>CRC</option>':''}
 
                   </select>
 
@@ -4699,7 +4707,7 @@ function orderForm(id=null){
                 <div class="field">
 
                   <label>
-                    Impuesto
+                    IVA del proveedor
                   </label>
 
                   <div class="tm-oc-tax-box">
@@ -4722,6 +4730,8 @@ function orderForm(id=null){
 
               </div>
 
+              ${window.tmLegacyOrderEdit?`<div class="field"><label>Venta unitaria USD</label><input id="ocLegacySale" type="number" min=".01" step=".01" value="${esc(o?.customerQuote?.lines?.[0]?.unitPrice??'')}" oninput="orderCalc()"></div>`:''}
+              <label style="display:block;margin:12px 0"><input id="ocSaleTaxApply" type="checkbox" ${o?.customerQuote?.taxRate===0?'':'checked'} onchange="orderCalc()"> Aplicar IVA 13% a venta</label><div class="field" style="margin-top:10px"><label>Descuento cliente (%)</label><input id="ocSaleDiscount" type="number" min="0" max="100" step=".01" value="${Number(o?.customerQuote?.discount||0)}" oninput="orderCalc()"></div>
               <div
                 class="field tm-oc-notes"
                 style="margin-top:14px">
@@ -4748,7 +4758,7 @@ function orderForm(id=null){
           <div class="tm-oc-summary-head">
 
             <b>
-              Resumen de la OC
+              Resumen · proveedor
             </b>
 
             <small>
@@ -4795,6 +4805,7 @@ function orderForm(id=null){
 
             </div>
 
+            <div style="border-top:1px solid #dbe5ec;margin-top:12px;padding-top:12px"><b>Venta al cliente</b><div class="tm-oc-summary-line"><span>Subtotal</span><b id="ocSaleSub">—</b></div><div class="tm-oc-summary-line"><span>Descuento</span><b id="ocSaleDiscountAmount">—</b></div><div class="tm-oc-summary-line"><span>IVA</span><b id="ocSaleTax">—</b></div><div class="tm-oc-summary-line"><span>Total cliente</span><b id="ocSaleTotal">—</b></div><div class="tm-oc-summary-line"><span>Utilidad estimada sin IVA</span><b id="ocProfit">—</b></div></div>
             <div class="tm-oc-summary-note">
               ${
                 o
@@ -5220,6 +5231,7 @@ function orderItemRowHTML(item={}){
       </div>
 
 
+      <div class="tm-oc-cost-wrap"><input class="oc-item-sale" type="number" min=".01" step=".01" value="${esc(item.unitSalePrice??tour?.hotel??'')}" aria-label="Venta unitaria USD" oninput="orderCalc()"></div>
       <div class="tm-oc-cost-wrap">
 
         <span class="tm-oc-cost-symbol">
@@ -5355,13 +5367,15 @@ async function orderItemCostFromTour(el){
       x=>x.id===tourId
     );
 
+  const saleInput=row.querySelector('.oc-item-sale');
+  const request=String(Number(row.dataset.rateRequest||0)+1);row.dataset.rateRequest=request;
   if(!tourId||!costInput){
     orderCalc();
     return;
   }
 
   if(!serviceDate){
-
+    if(saleInput)saleInput.value='';
     costInput.value=
       Number(
         t?.cost||0
@@ -5378,6 +5392,7 @@ async function orderItemCostFromTour(el){
     return;
   }
 
+  costInput.value='';if(saleInput)saleInput.value='';row.dataset.ratePending=request;orderCalc();
   try{
 
     const response=
@@ -5415,8 +5430,9 @@ async function orderItemCostFromTour(el){
           )
       )[0];
 
+    if(!row.isConnected||row.dataset.rateRequest!==request||$('ocService')?.value!==serviceDate||row.querySelector('.oc-item-tour')?.value!==tourId)return;
     if(rate){
-
+      if(saleInput)saleInput.value=Number(rate.salePrice||0).toFixed(2);
       costInput.value=
         Number(
           rate.cost||0
@@ -5442,11 +5458,12 @@ async function orderItemCostFromTour(el){
       // Para una fecha sin tarifa válida no reutilizamos
       // automáticamente el costo legado del tour.
       // El usuario puede ingresar un costo manual.
-      costInput.value='';
+      costInput.value='';if(saleInput)saleInput.value='';
     }
 
   }catch(e){
-
+    if(!row.isConnected||row.dataset.rateRequest!==request)return;
+    costInput.value='';if(saleInput)saleInput.value='';
     if(info){
       info.innerHTML=
         '<span style="color:#b91c1c;font-weight:700">' +
@@ -5455,6 +5472,7 @@ async function orderItemCostFromTour(el){
     }
   }
 
+  finally{if(row.dataset.ratePending===request)delete row.dataset.ratePending;}
   orderCalc();
 }
 
@@ -5474,107 +5492,67 @@ async function orderCostFromTour(){
     )
   ];
 
-  for(const select of selects){
-    await orderItemCostFromTour(select);
-  }
+  await Promise.all(selects.map(select=>orderItemCostFromTour(select)));
 
   orderCalc();
 }
 
 
+
+function tmOCLineCents(q,p){return Number((BigInt(Math.round(Number(q)*100))*BigInt(Math.round(Number(p)*100))+50n)/100n);}
+function tmOCPercentCents(c,p){return Number((BigInt(c)*BigInt(Math.round(Number(p)*100))+5000n)/10000n);}
+function tmOCSaleTotals(lines,discount,taxRate){
+ const cents=lines.reduce((a,x)=>a+tmOCLineCents(x.quantity,x.unitPrice),0),disc=tmOCPercentCents(cents,discount),taxable=cents-disc,tax=tmOCPercentCents(taxable,taxRate);
+ return {subtotal:cents/100,discountAmount:disc/100,taxableAmount:taxable/100,tax:tax/100,total:(taxable+tax)/100};
+}
+function tmOCCostTotals(lines,taxRate){
+ let sub=0,tax=0;
+ for(const x of lines){const c=tmOCLineCents(x.quantity,x.unitCost);sub+=c;tax+=tmOCPercentCents(c,taxRate);}
+ return {subtotal:sub/100,tax:tax/100,total:(sub+tax)/100};
+}
+function tmOCValidNumber(v,min,max){return v!=null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=min&&Number(v)<=max&&Math.abs(Number(v)*100-Math.round(Number(v)*100))<1e-5;}
+function tmOCFormAmounts(){
+ const rows=[...document.querySelectorAll('#ocItems [data-oc-item-row]')];
+ const pairs=window.tmLegacyOrderEdit?[[$('ocLegacySale')?.value,$('ocPax')?.value,$('ocCost')?.value]]:rows.map(r=>[r.querySelector('.oc-item-sale')?.value,r.querySelector('.oc-item-qty')?.value,r.querySelector('.oc-item-cost')?.value]);
+ const lines=pairs.map(x=>({unitPrice:Number(x[0]||0),quantity:Number(x[1]||0),unitCost:Number(x[2]||0)}));
+ const costValid=pairs.length>0&&pairs.every(x=>tmOCValidNumber(x[1],.01,100000)&&tmOCValidNumber(x[2],0,100000000));
+ const discount=$('ocSaleDiscount')?.value??'0';
+ const saleValid=costValid&&pairs.every(x=>tmOCValidNumber(x[0],.01,100000000))&&tmOCValidNumber(discount,0,100);
+ return {rows,lines,costValid,saleValid,cost:costValid?tmOCCostTotals(lines,$('ocTaxApply')?.checked===false?0:13):null,sale:saleValid?tmOCSaleTotals(lines,Number(discount),$('ocSaleTaxApply')?.checked?13:0):null};
+}
 function orderCalc(){
-
-  // Edición histórica.
-  if(window.tmLegacyOrderEdit===true){
-
-    const base=
-      (+$('ocPax')?.value||0) *
-      (+$('ocCost')?.value||0);
-
-    const x=calc(
-      base,
-      $('ocTaxApply')?.checked!==false
-    );
-
-    if($('ocSub')){
-      $('ocSub').textContent=
-        money(x.subtotal);
-    }
-
-    if($('ocTax')){
-      $('ocTax').textContent=
-        money(x.tax);
-    }
-
-    if($('ocTotal')){
-      $('ocTotal').textContent=
-        money(x.total);
-    }
-
-    return;
-  }
-
-  let subtotal=0;
-
-  const rows=[
-    ...document.querySelectorAll(
-      '#ocItems [data-oc-item-row]'
-    )
-  ];
-
-  for(const row of rows){
-
-    const qty=
-      Number(
-        row.querySelector(
-          '.oc-item-qty'
-        )?.value||0
-      );
-
-    const cost=
-      Number(
-        row.querySelector(
-          '.oc-item-cost'
-        )?.value||0
-      );
-
-    const lineSubtotal=
-      qty*cost;
-
-    subtotal+=lineSubtotal;
-
-    const totalEl=
-      row.querySelector(
-        '.oc-item-total'
-      );
-
-    if(totalEl){
-      totalEl.textContent=
-        money(lineSubtotal);
-    }
-  }
-
-  const x=calc(
-    subtotal,
-    $('ocTaxApply')?.checked!==false
-  );
-
-  if($('ocSub')){
-    $('ocSub').textContent=
-      money(x.subtotal);
-  }
-
-  if($('ocTax')){
-    $('ocTax').textContent=
-      money(x.tax);
-  }
-
-  if($('ocTotal')){
-    $('ocTotal').textContent=
-      money(x.total);
-  }
+ const a=tmOCFormAmounts();
+ a.rows.forEach((r,i)=>{const target=r.querySelector('.oc-item-total');if(target)target.textContent=a.costValid?money(tmOCLineCents(a.lines[i].quantity,a.lines[i].unitCost)/100):'—';});
+ const c=a.cost,s=a.sale;
+ const fields={ocSub:c?.subtotal,ocTax:c?.tax,ocTotal:c?.total,ocSaleSub:s?.subtotal,ocSaleDiscountAmount:s?.discountAmount,ocSaleTax:s?.tax,ocSaleTotal:s?.total,ocProfit:s&&c?(Math.round(s.taxableAmount*100)-Math.round(c.subtotal*100))/100:null};
+ for(const [id,v] of Object.entries(fields))if($(id))$(id).textContent=v==null?'—':money(v);
 }
 
+function tmOCCustomerCopy(o){
+ if(!o||(o.status||'active')==='cancelled')throw Error('La OC está cancelada o no existe.');
+ const source=tmOrderItems(o).length?tmOrderItems(o):[{tourId:o.tourId,quantity:o.pax,description:o.tour}];
+ const matches=db.sales.filter(s=>s.id===o.saleId||s.orderId===o.id||(o.op&&s.op===o.op));
+ if(matches.length>1||(o.saleId&&!matches.some(s=>s.id===o.saleId)))throw Error('Vínculo de factura inconsistente. Consulte a Contabilidad.');
+ const sale=matches[0],quote=o.customerQuote;
+ if(sale&&o.op&&sale.op!==o.op)throw Error('Operación de factura inconsistente.');
+ const match=lines=>lines.length===source.length&&source.every((x,i)=>x.tourId&&x.tourId===lines[i]?.tourId&&Number(x.quantity)===Number(lines[i]?.quantity));
+ let lines,subtotal,tax,total,taxRate,discount=0;
+ if(sale){
+  lines=sale.items?.length?sale.items:[{tourId:sale.tourId,quantity:sale.pax,unitPrice:sale.unitPrice,subtotal:sale.subtotal}];
+  if(!match(lines)||sale.clientId!==o.clientId||dateOnly(sale.serviceDate)!==dateOnly(o.serviceDate)||String(sale.customerName||'').trim()!==String(o.customerName||'').trim())throw Error('OC y factura no coinciden. Contabilidad debe revisar la operación.');
+  subtotal=Number(sale.subtotal);tax=Number(sale.tax);total=Number(sale.total);taxRate=Number(sale.taxRate);discount=Number(sale.discountAmount||0);
+ }else{
+  if(!quote||!match(quote.lines||[]))throw Error('No hay precio de venta guardado. Edite la OC y registre el precio pactado antes de imprimir.');
+  lines=quote.lines;taxRate=quote.taxRate;const v=tmOCSaleTotals(lines,quote.discount||0,taxRate);subtotal=v.subtotal;discount=v.discountAmount;tax=v.tax;total=v.total;
+ }
+ if(![subtotal,tax,total,discount].every(Number.isFinite)||lines.some(x=>!Number.isFinite(Number(x.unitPrice))||Number(x.unitPrice)<=0))throw Error('Importes incompletos. Revise con Contabilidad.');
+ return {...o,notes:'',unitCost:Number(lines[0].unitPrice),items:source.map((x,i)=>({...x,unitCost:Number(lines[i].unitPrice),subtotal:tmOCLineCents(x.quantity,lines[i].unitPrice)/100})),subtotal,tax,total,taxRate,customerDiscount:discount};
+}
+function previewOrderCustomer(id){
+ const o=db.orders.find(x=>x.id===id);
+ try{preview('Copia cliente — '+o.number,orderDoc(tmOCCustomerCopy(o),false,true),"printOrderCustomer('"+id+"')");}catch(e){alert(e.message);}
+}
+function printOrderCustomer(id){try{printRaw(orderDoc(tmOCCustomerCopy(db.orders.find(x=>x.id===id)),true,true));}catch(e){alert(e.message);}}
 
 function orderData(){
 
@@ -5611,23 +5589,21 @@ function orderData(){
 
   const applyTax=
     $('ocTaxApply')?.checked!==false;
+  const amounts=tmOCFormAmounts();
+  if(!amounts.saleValid||!amounts.costValid){alert('Revise cantidades, venta, costo y descuento. Use hasta dos decimales.');return;}
 
   // ========================================================
   // EDICION HISTORICA
   // ========================================================
 
   if(window.tmLegacyOrderEdit===true){
-
+    if(!tmOCFormAmounts().saleValid){alert('Revise cantidades, venta, costo y descuento. Use hasta dos decimales.');return;}
     const t=
       db.tours.find(
         x=>x.id===$('ocTour').value
       );
 
-    const x=calc(
-      (+$('ocPax').value||0) *
-      (+$('ocCost').value||0),
-      applyTax
-    );
+    const x=amounts.cost;
 
     return {
       clientId:c.id,
@@ -5645,6 +5621,9 @@ function orderData(){
       dropOff:$('ocDropOff').value,
       pax:+$('ocPax').value||0,
       unitCost:+$('ocCost').value||0,
+      unitSalePrice:$('ocLegacySale')?.value,
+      customerTaxRate:$('ocSaleTaxApply')?.checked?13:0,
+      customerDiscount:Number($('ocSaleDiscount')?.value||0),
       subtotal:x.subtotal,
       taxRate:applyTax?13:0,
       tax:x.tax,
@@ -5674,7 +5653,7 @@ function orderData(){
   const items=[];
 
   for(const row of rows){
-
+    if(row.dataset.ratePending){alert('Espere a que termine la consulta de tarifas.');return;}
     const tourId=
       row.querySelector(
         '.oc-item-tour'
@@ -5729,7 +5708,10 @@ function orderData(){
     const itemId=
       row.dataset.itemId||'';
 
+    const unitSalePrice=row.querySelector('.oc-item-sale')?.value;
+    if(unitSalePrice==null||unitSalePrice===''||!Number.isFinite(Number(unitSalePrice))||Number(unitSalePrice)<=0||row.querySelector('.oc-item-cost')?.value===''){alert('Complete venta y costo de cada servicio.');return;}
     items.push({
+      unitSalePrice:Number(unitSalePrice),
       ...(itemId ? {id:itemId} : {}),
       tourId:t.id,
       description:t.name,
@@ -5738,19 +5720,7 @@ function orderData(){
     });
   }
 
-  const subtotal=
-    items.reduce(
-      (sum,item)=>
-        sum +
-        item.quantity *
-        item.unitCost,
-      0
-    );
-
-  const x=calc(
-    subtotal,
-    applyTax
-  );
+  const x=amounts.cost;
 
   const firstTour=
     db.tours.find(
@@ -5771,7 +5741,8 @@ function orderData(){
       0
     ),
     unitCost:items[0].unitCost,
-
+    customerTaxRate:$('ocSaleTaxApply')?.checked?13:0,
+    customerDiscount:Number($('ocSaleDiscount')?.value||0),
     items,
 
     supplierId,
@@ -5815,6 +5786,7 @@ async function createOrder(){
    const x=data.order;
 
    const o={
+     customerQuote:x.customer_quote||null,
      id:x.id,
      number:x.number,
      op:x.operation_number,
@@ -5910,6 +5882,7 @@ async function saveOrder(id){
    const x=data.order;
 
    Object.assign(o,{
+     customerQuote:x.customer_quote||null,
      id:x.id,
      number:x.number,
      op:x.operation_number,
@@ -5974,9 +5947,9 @@ async function saveOrder(id){
 }
 
 function company(title){return `<div class="center"><b>${COMPANY.commercial}</b><br>${COMPANY.legal}<br>${COMPANY.phone}<br>${COMPANY.email}<br>${COMPANY.address}<hr><b>${title}</b></div>`}
-function orderDoc(o,ticket=false){
+function orderDoc(o,ticket=false,customer=false){
 
- const base=company('ORDEN DE COMPRA');
+ const base=company('ORDEN DE COMPRA · '+(customer?'COPIA CLIENTE':'COPIA PROVEEDOR'));
 
  const notes=o.notes?.trim()||'';
 
@@ -6059,7 +6032,7 @@ function orderDoc(o,ticket=false){
                 border-bottom:1px solid #d9e2e1;
                 width:100px;
               ">
-                Costo
+                ${customer?'Precio':'Costo'}
               </th>
 
               <th style="
@@ -6153,6 +6126,7 @@ function orderDoc(o,ticket=false){
      <hr>
 
      Subtotal ${money(o.subtotal)}<br>
+     ${customer&&o.customerDiscount?'Descuento -'+money(o.customerDiscount)+'<br>':''}
 
      ${
        Number(o.taxRate||0)>0
@@ -6195,6 +6169,7 @@ function orderDoc(o,ticket=false){
      <hr>
 
      Subtotal: ${money(o.subtotal)}<br>
+     ${customer&&o.customerDiscount?'Descuento: -'+money(o.customerDiscount)+'<br>':''}
 
      ${
        Number(o.taxRate||0)>0
@@ -6922,7 +6897,7 @@ function tmSaleSourceItems(order){
           tour?.name ||
           'Servicio',
         quantity:Number(item.quantity||1),
-        unitPrice:Number(tour?.hotel||0),
+        unitPrice:Number(order.customerQuote?.lines?.[index]?.unitPrice??tour?.hotel??0),
         position:index
       };
     });
@@ -6940,7 +6915,7 @@ function tmSaleSourceItems(order){
       tour?.name ||
       'Servicio',
     quantity:Number(order?.pax||1),
-    unitPrice:Number(tour?.hotel||0),
+    unitPrice:Number(order?.customerQuote?.lines?.[0]?.unitPrice??tour?.hotel??0),
     position:0
   }];
 }
@@ -7046,6 +7021,7 @@ function saleForm(orderId){
           step=".01"
           min="0"
           value="${Number(item.unitPrice||0).toFixed(2)}"
+          ${o.customerQuote?'readonly':''}
           oninput="saleCalc()"
         >
 
@@ -7731,7 +7707,7 @@ function saleForm(orderId){
           </strong>
 
           <span>
-            Precio de venta editable
+            ${o.customerQuote?'Precio pactado en OC · edite la OC para cambiarlo':'Precio de venta editable'}
           </span>
 
         </div>
@@ -7778,7 +7754,8 @@ function saleForm(orderId){
             type="number"
             step=".01"
             min="0"
-            value="0"
+            value="${Number(o.customerQuote?.discount||0)}"
+            ${o.customerQuote?'readonly':''}
             oninput="saleCalc()"
           >
 
@@ -7841,7 +7818,8 @@ function saleForm(orderId){
             <input
               id="saleTaxApply"
               type="checkbox"
-              checked
+              ${o.customerQuote?.taxRate===0?'':'checked'}
+              ${o.customerQuote?'disabled':''}
               onchange="saleCalc()"
             >
 
@@ -7982,10 +7960,7 @@ function saleCalc(){
 
       const item=items[index];
 
-      const lineTotal=
-        Number(item?.quantity||0) *
-        Number(item?.unitPrice||0);
-
+      const lineTotal=tmOCLineCents(item?.quantity||0,item?.unitPrice||0)/100;
       subtotal+=lineTotal;
 
       const target=
@@ -8013,11 +7988,8 @@ function saleCalc(){
   const applyTax=
     $('saleTaxApply')?.checked!==false;
 
-  const x=
-    calc(
-      subtotal-discount,
-      applyTax
-    );
+  const x=tmOCSaleTotals(items,dp,applyTax?13:0);
+  subtotal=x.subtotal;
 
   if($('saleSub')){
     $('saleSub').textContent=
@@ -8026,7 +7998,7 @@ function saleCalc(){
 
   if($('saleDiscountAmount')){
     $('saleDiscountAmount').textContent=
-      '-'+money(discount);
+      '-'+money(x.discountAmount);
   }
 
   if($('saleTax')){
@@ -8127,28 +8099,9 @@ async function createSale(orderId){
     );
   }
 
-  const subtotal=
-    items.reduce(
-      (sum,item)=>
-        sum+
-        Number(item.quantity||0) *
-        Number(item.unitPrice||0),
-      0
-    );
-
-  const discount=
-    subtotal *
-    dp /
-    100;
-
-  const applyTax=
-    $('saleTaxApply')?.checked!==false;
-
-  const x=
-    calc(
-      subtotal-discount,
-      applyTax
-    );
+  if(!tmOCValidNumber(dp,0,100)||items.some(x=>!tmOCValidNumber(x.quantity,.01,100000)||!tmOCValidNumber(x.unitPrice,.01,100000000)))return alert('Revise cantidades y precios. Use hasta dos decimales.');
+  const applyTax=$('saleTaxApply')?.checked!==false;
+  const x=tmOCSaleTotals(items,dp,applyTax?13:0),subtotal=x.subtotal,discount=x.discountAmount;
 
   const first=
     items[0];
@@ -8182,7 +8135,7 @@ async function createSale(orderId){
     discount:dp,
     subtotal,
     discountAmount:discount,
-    taxableAmount:subtotal-discount,
+    taxableAmount:x.taxableAmount,
     taxRate:applyTax?13:0,
     tax:x.tax,
     total:x.total,
@@ -8199,9 +8152,7 @@ async function createSale(orderId){
       description:item.description||'',
       quantity:Number(item.quantity||0),
       unitPrice:Number(item.unitPrice||0),
-      subtotal:
-        Number(item.quantity||0) *
-        Number(item.unitPrice||0),
+      subtotal:tmOCLineCents(item.quantity,item.unitPrice)/100,
       position:index
     }))
   };

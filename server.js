@@ -221,6 +221,63 @@ async function tmHasPermission(req, permission) {
   return r.rows.length > 0;
 }
 
+
+
+function tmOCScaled(v,min,max,label){
+ if(v===null||v===undefined||v===''||typeof v==='boolean'||!['string','number'].includes(typeof v))throw tmCorrectionError(label+' inválido.',400);
+ const n=Number(v);
+ if(!Number.isFinite(n)||n<min||n>max||Math.abs(n*100-Math.round(n*100))>1e-5)throw tmCorrectionError(label+' inválido. Use hasta dos decimales.',400);
+ return Math.round(n*100);
+}
+function tmOCLineCents(q,p){return Number((BigInt(Math.round(Number(q)*100))*BigInt(Math.round(Number(p)*100))+50n)/100n);}
+function tmOCPercentCents(c,p){return Number((BigInt(c)*BigInt(Math.round(Number(p)*100))+5000n)/10000n);}
+function tmOCMoneyCents(n){if(!Number.isSafeInteger(n)||n<0||n>99999999999999)throw tmCorrectionError('El importe excede el límite permitido.',400);return n/100;}
+function tmOCSaleTotals(lines,discount,taxRate){
+ const cents=lines.reduce((a,x)=>a+tmOCLineCents(x.quantity,x.unitPrice),0);
+ tmOCMoneyCents(cents);
+ const disc=tmOCPercentCents(cents,discount),taxable=cents-disc,tax=tmOCPercentCents(taxable,taxRate);
+ return {subtotal:tmOCMoneyCents(cents),discountAmount:tmOCMoneyCents(disc),taxableAmount:tmOCMoneyCents(taxable),tax:tmOCMoneyCents(tax),total:tmOCMoneyCents(taxable+tax)};
+}
+function tmOCCostLine(raw,rate){
+ const quantity=tmOCScaled(raw.quantity,.01,100000,'Cantidad')/100,unitCost=tmOCScaled(raw.unitCost,0,100000000,'Costo')/100;
+ if(![0,13].includes(rate))throw tmCorrectionError('IVA del proveedor inválido.',400);
+ const sub=tmOCLineCents(quantity,unitCost),tax=tmOCPercentCents(sub,rate);
+ return {quantity,unitCost,subtotal:tmOCMoneyCents(sub),taxRate:rate,taxAmount:tmOCMoneyCents(tax),total:tmOCMoneyCents(sub+tax)};
+}
+async function tmOCProtectPaid(c,old,d,cost){
+ const paid=old.payment_status==='Pagado'||(await c.query('SELECT 1 FROM payment_purchase_orders WHERE purchase_order_id=$1 LIMIT 1',[old.id])).rows.length>0;
+ if(paid&&(old.supplier_id!==d.supplierId||(old.currency||'USD')!==d.currency||Number(old.tax_rate)!==cost.taxRate||!tmCorrectionSameMoney(old.subtotal,cost.subtotal)||!tmCorrectionSameMoney(old.tax_amount,cost.taxAmount)||!tmCorrectionSameMoney(old.total,cost.total)))throw tmCorrectionError('Esta OC ya fue pagada. No puede cambiar proveedor, moneda, IVA ni importes del costo. Concilie primero el pago.',409);
+}
+
+function tmOCQuote(d,items){
+ if(d.customerTaxRate==null)throw tmCorrectionError('Actualice la pantalla: falta el IVA de venta.',400);
+ const taxRate=Number(d.customerTaxRate),discount=tmOCScaled(d.customerDiscount??0,0,100,'Descuento')/100;
+ if(![0,13].includes(taxRate)||d.currency!=='USD')throw tmCorrectionError('Revise moneda USD e IVA de venta.',400);
+ if(!Array.isArray(items)||!items.length||items.length>100)throw tmCorrectionError('Ingrese de 1 a 100 servicios.',400);
+ const lines=items.map(x=>{
+  if(!x.tourId)throw tmCorrectionError('Seleccione un servicio válido.',400);
+  return {tourId:x.tourId,quantity:tmOCScaled(x.quantity,.01,100000,'Cantidad')/100,unitPrice:tmOCScaled(x.unitSalePrice,.01,100000000,'Precio de venta')/100};
+ });
+ tmOCSaleTotals(lines,discount,taxRate);
+ return {taxRate,lines,discount};
+}
+async function tmOCSaveQuote(c,id,quote,actor){
+ const old=(await c.query('SELECT customer_quote FROM purchase_orders WHERE id=$1',[id])).rows[0]?.customer_quote||null;
+ const changed=await c.query('UPDATE purchase_orders SET customer_quote=$1::jsonb WHERE id=$2 AND customer_quote IS DISTINCT FROM $1::jsonb',[JSON.stringify(quote),id]);
+ if(!changed.rowCount)return;
+ await c.query('INSERT INTO oc_customer_quote_audit(order_id,actor_id,before_state,after_state) VALUES($1,$2,$3::jsonb,$4::jsonb)',[id,actor,JSON.stringify(old),JSON.stringify(quote)]);
+}
+async function tmOCPrepareQuote(){
+ await pool.query('ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS customer_quote JSONB');
+ await pool.query('CREATE TABLE IF NOT EXISTS oc_customer_quote_audit(id BIGSERIAL PRIMARY KEY,order_id UUID NOT NULL,actor_id UUID NOT NULL,changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),before_state JSONB,after_state JSONB NOT NULL)');
+}
+function tmOCValidateInvoice(quote,sale){
+ if(!quote)return;
+ const items=Array.isArray(sale.items)?sale.items:[];
+ if(Number(sale.discount||0)!==Number(quote.discount||0)||Number(sale.taxRate)!==quote.taxRate||items.length!==quote.lines.length||quote.lines.some((x,i)=>x.tourId!==items[i]?.tourId||x.quantity!==Number(items[i]?.quantity)||x.unitPrice!==Number(items[i]?.unitPrice)))
+  throw tmCorrectionError('La factura debe coincidir con el precio pactado y el IVA de la OC. Corrija primero la OC.',409);
+}
+
 app.post('/api/purchase-orders', async (req, res) => {
   if (!req.session.user)
     return res.status(401).json({ error: 'No autenticado.' });
@@ -395,9 +452,8 @@ app.post('/api/purchase-orders', async (req, res) => {
         d.serviceDate
       ]);
 
-      if (rateResult.rows.length) {
-        unitCost = Number(rateResult.rows[0].cost || 0);
-      }
+      // El costo acordado en pantalla es autoritativo; no sustituirlo al guardar.
+      if(rawItem.unitCost==null||rawItem.unitCost==='')throw tmCorrectionError('Ingrese el costo negociado.',400);
 
       if (!Number.isFinite(unitCost) || unitCost < 0) {
         const err = new Error(
@@ -407,10 +463,7 @@ app.post('/api/purchase-orders', async (req, res) => {
         throw err;
       }
 
-      const taxRate = Number(d.taxRate ?? 13);
-      const subtotal = unitCost * quantity;
-      const taxAmount = subtotal * (taxRate / 100);
-      const total = subtotal + taxAmount;
+      const {taxRate,subtotal,taxAmount,total}=tmOCCostLine(rawItem,Number(d.taxRate??13));
 
       processedItems.push({
         id: require('crypto').randomUUID(),
@@ -427,6 +480,7 @@ app.post('/api/purchase-orders', async (req, res) => {
       });
     }
 
+    const quote=tmOCQuote(d,incomingItems);
     const firstItem = processedItems[0];
 
     const finalPassengers = processedItems.reduce(
@@ -449,6 +503,7 @@ app.post('/api/purchase-orders', async (req, res) => {
       0
     );
 
+    tmOCMoneyCents(Math.round(finalSubtotal*100));tmOCMoneyCents(Math.round(finalTotal*100));
     const finalTaxRate = Number(d.taxRate ?? 13);
 
     // Compatibilidad con la estructura histórica.
@@ -553,6 +608,8 @@ app.post('/api/purchase-orders', async (req, res) => {
       ]);
     }
 
+    await tmOCSaveQuote(client,id,quote,req.session.user.id);
+    r.rows[0].customer_quote=quote;
     await client.query('COMMIT');
 
     res.status(201).json({
@@ -569,8 +626,8 @@ app.post('/api/purchase-orders', async (req, res) => {
         error: 'El consecutivo de la OC u operación ya existe. Intente nuevamente.'
       });
 
-    res.status(500).json({
-      error: 'No fue posible crear la orden de compra.'
+    res.status(e.httpStatus||500).json({
+      error: e.httpStatus?e.message:'No fue posible crear la orden de compra.'
     });
 
   } finally {
@@ -609,17 +666,18 @@ function tmCorrectionBuild(d,before){
  const prices=d.prices;
  if(!Array.isArray(prices)||prices.length!==raw.length||raw.length>100)throw tmCorrectionError('Revise los precios de todos los servicios.',400);
  if(!order.clientId||!order.supplierId||!order.sellerId||!String(order.customerName||'').trim()||!/^\d{4}-\d{2}-\d{2}$/.test(order.serviceDate||'')||!Number.isFinite(Date.parse(order.serviceDate))||order.currency!=='USD')throw tmCorrectionError('Revise cliente, proveedor, vendedor, fecha y moneda USD.',400);
- const taxRate=Number(order.taxRate),saleTax=Number(sale.tax_rate),discount=Number(sale.discount_percent||0);
+ const taxRate=Number(order.taxRate),saleTax=Number(d.customerTaxRate??sale.tax_rate),discount=tmOCScaled(d.customerDiscount??sale.discount_percent??0,0,100,'Descuento')/100;
  if(![0,13].includes(taxRate)||![0,13].includes(saleTax)||!Number.isFinite(discount)||discount<0||discount>100)throw tmCorrectionError('Revise impuestos y descuento existentes.',400);
  const valid=(x,min,max=100000000)=>Number.isFinite(x)&&x>=min&&x<=max;
  const lines=raw.map((x,i)=>{
   const q=Number(x.quantity),cost=Number(x.unitCost),price=Number(prices[i]);
   if(!x.tourId||x.unitCost==null||x.unitCost===''||!valid(q,.01,100000)||!valid(cost,0)||!valid(price,.01)||tmCorrectionRound(q)!==q||tmCorrectionRound(cost)!==cost||tmCorrectionRound(price)!==price)throw tmCorrectionError('Cantidad, costo o precio inválido. Use hasta dos decimales.',400);
-  const subtotal=tmCorrectionRound(q*cost),tax=tmCorrectionRound(subtotal*taxRate/100);
-  return {tourId:x.tourId,quantity:q,unitCost:cost,unitPrice:price,costSubtotal:subtotal,costTax:tax,costTotal:tmCorrectionRound(subtotal+tax),saleSubtotal:tmCorrectionRound(q*price),position:i};
+  const v=tmOCCostLine({quantity:q,unitCost:cost},taxRate);
+  return {tourId:x.tourId,quantity:q,unitCost:cost,unitPrice:price,costSubtotal:v.subtotal,costTax:v.taxAmount,costTotal:v.total,saleSubtotal:tmOCMoneyCents(tmOCLineCents(q,price)),position:i};
  });
  const sum=k=>tmCorrectionRound(lines.reduce((a,x)=>a+x[k],0));
- const subtotal=sum('costSubtotal'),tax=sum('costTax'),total=sum('costTotal'),saleSubtotal=sum('saleSubtotal'),discountAmount=tmCorrectionRound(saleSubtotal*discount/100),taxable=tmCorrectionRound(saleSubtotal-discountAmount),saleTaxAmount=tmCorrectionRound(taxable*saleTax/100),saleTotal=tmCorrectionRound(taxable+saleTaxAmount);
+ const subtotal=sum('costSubtotal'),tax=sum('costTax'),total=sum('costTotal');
+ const saleAmounts=tmOCSaleTotals(lines,discount,saleTax),saleSubtotal=saleAmounts.subtotal,discountAmount=saleAmounts.discountAmount,taxable=saleAmounts.taxableAmount,saleTaxAmount=saleAmounts.tax,saleTotal=saleAmounts.total;
  if(before.paid&&(order.supplierId!==before.order.supplier_id||order.currency!==(before.order.currency||'USD')||!tmCorrectionSameMoney(subtotal,before.order.subtotal)||!tmCorrectionSameMoney(tax,before.order.tax_amount)||!tmCorrectionSameMoney(total,before.order.total)))throw tmCorrectionError('La OC ya fue pagada. No puede cambiar proveedor, moneda ni importes del costo hasta conciliar el pago.');
  const reset=sale.receive_status==='Recibido'&&!tmCorrectionSameMoney(saleTotal,sale.total);
  return {reason,order,lines,taxRate,saleTax,discount,subtotal,tax,total,saleSubtotal,discountAmount,taxable,saleTaxAmount,saleTotal,passengers:sum('quantity'),reset};
@@ -680,7 +738,9 @@ app.put('/api/purchase-orders/:id/correction',async(req,res)=>{
    await c.query("INSERT INTO sale_items(id,sale_id,tour_id,description,quantity,unit_price,subtotal,position,active) VALUES($1,$2,$3,$4,$5,$6,$7,$8,TRUE)",[tmCorrectionCrypto.randomUUID(),sale.id,l.tourId,name,l.quantity,l.unitPrice,l.saleSubtotal,l.position]);
   }
   const updatedOrder=(await c.query("UPDATE purchase_orders SET client_id=$1,supplier_id=$2,seller_id=$3,tour_id=$4,client_name=$5,service_date=$6,service_time=$7,pickup_place=$8,drop_off=$9,passengers=$10,unit_cost=$11,subtotal=$12,tax_rate=$13,tax_amount=$14,total=$15,currency='USD',notes=$16,sale_id=$17,updated_by_user_id=$18,updated_at=NOW() WHERE id=$19 RETURNING *",[x.clientId,x.supplierId,x.sellerId,first.tourId,String(x.customerName).trim(),x.serviceDate,x.time||null,x.place||null,x.dropOff||null,v.passengers,first.unitCost,v.subtotal,v.taxRate,v.tax,v.total,x.notes||null,sale.id,actor,o.id])).rows[0];
-  const updatedSale=(await c.query("UPDATE sales SET client_id=$1,seller_id=$2,tour_id=$3,client_name=$4,service_date=$5,passengers=$6,unit_price=$7,subtotal=$8,discount_amount=$9,taxable_amount=$10,tax_amount=$11,total=$12,currency='USD',receive_status=CASE WHEN $13 THEN 'Pendiente' ELSE receive_status END,received_by_user_id=CASE WHEN $13 THEN NULL ELSE received_by_user_id END,received_at=CASE WHEN $13 THEN NULL ELSE received_at END,receive_note=CASE WHEN $13 THEN NULL ELSE receive_note END WHERE id=$14 RETURNING *",[x.clientId,x.sellerId,first.tourId,String(x.customerName).trim(),x.serviceDate,v.passengers,first.unitPrice,v.saleSubtotal,v.discountAmount,v.taxable,v.saleTaxAmount,v.saleTotal,v.reset,sale.id])).rows[0];
+  const updatedSale=(await c.query("UPDATE sales SET client_id=$1,seller_id=$2,tour_id=$3,client_name=$4,service_date=$5,passengers=$6,unit_price=$7,subtotal=$8,discount_amount=$9,taxable_amount=$10,tax_amount=$11,total=$12,discount_percent=$15,tax_rate=$16,currency='USD',receive_status=CASE WHEN $13 THEN 'Pendiente' ELSE receive_status END,received_by_user_id=CASE WHEN $13 THEN NULL ELSE received_by_user_id END,received_at=CASE WHEN $13 THEN NULL ELSE received_at END,receive_note=CASE WHEN $13 THEN NULL ELSE receive_note END WHERE id=$14 RETURNING *",[x.clientId,x.sellerId,first.tourId,String(x.customerName).trim(),x.serviceDate,v.passengers,first.unitPrice,v.saleSubtotal,v.discountAmount,v.taxable,v.saleTaxAmount,v.saleTotal,v.reset,sale.id,v.discount,v.saleTax])).rows[0];
+  const quote={taxRate:v.saleTax,discount:v.discount,lines:v.lines.map(l=>({tourId:l.tourId,quantity:l.quantity,unitPrice:l.unitPrice}))};
+  await tmOCSaveQuote(c,o.id,quote,actor);updatedOrder.customer_quote=quote;
   const after=await tmCorrectionSnapshot(c,updatedOrder,updatedSale);
   await c.query("INSERT INTO invoiced_order_corrections(order_id,sale_id,changed_by,reason,before_state,after_state) VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)",[o.id,sale.id,actor,v.reason,JSON.stringify(before),JSON.stringify(after)]);
   await c.query('COMMIT');res.json({ok:true,orderNumber:o.number,saleNumber:sale.number,reset:v.reset});
@@ -779,6 +839,7 @@ app.put('/api/purchase-orders/:id', async (req, res) => {
     // legacy más abajo y NO son convertidas automáticamente.
     // ============================================================
 
+    if(!Array.isArray(d.items)&&(await client.query('SELECT 1 FROM purchase_order_items WHERE purchase_order_id=$1 AND active=TRUE LIMIT 1',[currentOrder.id])).rows.length)throw tmCorrectionError('No se recibió el detalle de servicios. Actualice la pantalla.',409);
     if (Array.isArray(d.items)) {
 
       if (!d.items.length) {
@@ -820,7 +881,7 @@ app.put('/api/purchase-orders/:id', async (req, res) => {
 
       const taxRate = Number(d.taxRate ?? 13);
 
-      if (!Number.isFinite(taxRate) || taxRate < 0) {
+      if (![0,13].includes(taxRate)) {
         await client.query('ROLLBACK');
 
         return res.status(400).json({
@@ -896,16 +957,14 @@ app.put('/api/purchase-orders/:id', async (req, res) => {
           });
         }
 
-        const subtotal = quantity * unitCost;
-        const taxAmount = subtotal * taxRate / 100;
-        const total = subtotal + taxAmount;
+        const {subtotal,taxAmount,total}=tmOCCostLine(rawItem,taxRate);
 
         let itemId = null;
 
         // Si llega un ID existente debe pertenecer a esta misma OC.
         if (rawItem.id) {
 
-          if (!existingById.has(rawItem.id)) {
+          if (!existingById.has(rawItem.id)||receivedExistingIds.has(rawItem.id)) {
             await client.query('ROLLBACK');
 
             return res.status(400).json({
@@ -1101,6 +1160,11 @@ app.put('/api/purchase-orders/:id', async (req, res) => {
         req.session.user.id
       ]);
 
+      const quote=tmOCQuote(d,d.items);
+      tmOCMoneyCents(Math.round(subtotal*100));tmOCMoneyCents(Math.round(total*100));
+      await tmOCProtectPaid(client,currentOrder,d,{taxRate,subtotal,taxAmount,total});
+      await tmOCSaveQuote(client,req.params.id,quote,req.session.user.id);
+      r.rows[0].customer_quote=quote;
       await client.query('COMMIT');
 
       return res.json({
@@ -1116,6 +1180,8 @@ app.put('/api/purchase-orders/:id', async (req, res) => {
     // No se crean purchase_order_items automáticamente.
     // ============================================================
 
+    const legacyCost=tmOCCostLine({quantity:d.pax,unitCost:d.unitCost},Number(d.taxRate??0));
+    await tmOCProtectPaid(client,currentOrder,d,legacyCost);
     const r = await client.query(`
       UPDATE purchase_orders
       SET
@@ -1154,16 +1220,19 @@ app.put('/api/purchase-orders/:id', async (req, res) => {
       d.dropOff || null,
       Number(d.pax || 1),
       Number(d.unitCost || 0),
-      Number(d.subtotal || 0),
-      Number(d.taxRate || 0),
-      Number(d.tax || 0),
-      Number(d.total || 0),
+      legacyCost.subtotal,
+      legacyCost.taxRate,
+      legacyCost.taxAmount,
+      legacyCost.total,
       d.currency || 'USD',
       d.notes || null,
       req.params.id,
       req.session.user.id
     ]);
 
+    const quote=tmOCQuote(d,[{tourId:d.tourId,quantity:d.pax,unitSalePrice:d.unitSalePrice}]);
+    await tmOCSaveQuote(client,req.params.id,quote,req.session.user.id);
+    r.rows[0].customer_quote=quote;
     await client.query('COMMIT');
 
     res.json({
@@ -2657,12 +2726,24 @@ app.patch('/api/sales/:id', async (req,res) => {
 
     client=await pool.connect();
     await client.query('BEGIN');
-    const existing=await client.query('SELECT id,passengers,total,receive_status,payment_method FROM sales WHERE id=$1 FOR UPDATE',[req.params.id]);
+    const existing=await client.query('SELECT id,passengers,total,receive_status,payment_method,unit_price,subtotal,discount_percent,discount_amount,taxable_amount,tax_rate,tax_amount FROM sales WHERE id=$1 FOR UPDATE',[req.params.id]);
     if(!existing.rows.length){
       await client.query('ROLLBACK');
       return res.status(404).json({error:'Factura no encontrada.'});
     }
     const sale=existing.rows[0];
+    const linked=(await client.query('SELECT customer_quote FROM purchase_orders WHERE sale_id=$1 OR operation_number=(SELECT operation_number FROM sales WHERE id=$1)',[sale.id])).rows;
+    if(linked.some(x=>x.customer_quote)){
+      const previous=(await client.query('SELECT discount_percent,tax_rate,unit_price FROM sales WHERE id=$1',[sale.id])).rows[0];
+      const previousItems=(await client.query('SELECT id,unit_price,subtotal FROM sale_items WHERE sale_id=$1 AND active=TRUE ORDER BY position,created_at,id',[sale.id])).rows;
+      const submitted=Array.isArray(d.items)?d.items:[];
+      if(discount!==Number(previous.discount_percent)||taxRate!==Number(previous.tax_rate)||(previousItems.length?(submitted.length!==previousItems.length||previousItems.some(x=>!submitted.some(y=>y.id===x.id&&Number(y.unitPrice)===Number(x.unit_price)))):Number(d.unitPrice)!==Number(previous.unit_price))){await client.query('ROLLBACK');return res.status(409).json({error:'Los importes de esta factura están vinculados a la OC. Utilice Modificar OC facturada para cambios financieros.'});}
+      // With a linked quote, operational payment-method changes cannot recalculate monetary values.
+      const reset=sale.receive_status==='Recibido'&&String(method||'')!==String(sale.payment_method||'');
+      await client.query(`UPDATE sales SET payment_method=$1,receive_status=CASE WHEN $3 THEN 'Pendiente' ELSE receive_status END,received_by_user_id=CASE WHEN $3 THEN NULL ELSE received_by_user_id END,received_at=CASE WHEN $3 THEN NULL ELSE received_at END,receive_note=CASE WHEN $3 THEN NULL ELSE receive_note END WHERE id=$2`,[method||null,sale.id,reset]);
+      await client.query('COMMIT');
+      return res.json({ok:true,sale:{unitPrice:Number(sale.unit_price),subtotal:Number(sale.subtotal),discount:Number(sale.discount_percent),discountAmount:Number(sale.discount_amount),taxableAmount:Number(sale.taxable_amount),taxRate:Number(sale.tax_rate),tax:Number(sale.tax_amount),total:Number(sale.total),paymentMethod:method,...(reset?{receiveStatus:'Pendiente',receivedBy:'',receivedAt:null,receiveNote:''}:{})},items:previousItems.map(x=>({id:x.id,unitPrice:Number(x.unit_price),subtotal:Number(x.subtotal)}))});
+    }
     const details=await client.query(`
       SELECT id,quantity,unit_price,position FROM sale_items
       WHERE sale_id=$1 AND active=TRUE ORDER BY position,created_at,id FOR UPDATE
@@ -2766,7 +2847,7 @@ async function getState(client) {
       ) rate ON TRUE
       ORDER BY t.name
     `),
-    client.query(`SELECT id,number,operation_number,client_id,supplier_id,seller_id,tour_id,client_name,issue_date,service_date,service_time,pickup_place,drop_off,passengers,unit_cost,subtotal,tax_rate,tax_amount,total,currency,notes,payment_status,payment_date,payment_receipt,sale_id,updated_at,updated_by_user_id,status,cancellation_reason,cancellation_notes,cancelled_at,cancelled_by_user_id FROM purchase_orders ORDER BY number DESC`),
+    client.query(`SELECT id,number,operation_number,client_id,supplier_id,seller_id,tour_id,client_name,issue_date,service_date,service_time,pickup_place,drop_off,passengers,unit_cost,subtotal,tax_rate,tax_amount,total,currency,notes,payment_status,payment_date,payment_receipt,sale_id,updated_at,updated_by_user_id,status,cancellation_reason,cancellation_notes,cancelled_at,cancelled_by_user_id,customer_quote FROM purchase_orders ORDER BY number DESC`),
     client.query(`SELECT id,number,operation_number,client_id,seller_id,tour_id,client_name,service_date,passengers,unit_price,subtotal,discount_percent,discount_amount,taxable_amount,tax_rate,tax_amount,total,currency,payment_method,gti_reference,receive_status,received_by_user_id,received_at,receive_note FROM sales ORDER BY number DESC`),
     client.query(`SELECT id,number,supplier_id,payment_date,receipt_number,total,notes,is_prepayment FROM payments ORDER BY number DESC`),
     client.query(`SELECT payment_id,purchase_order_id,amount FROM payment_purchase_orders`),
@@ -2886,7 +2967,7 @@ async function getState(client) {
       currentRateTo:x.current_rate_to,
       currentRateActive:x.current_rate_active
     })),
-    orders: orders.rows.map(x=>({id:x.id,number:x.number,op:x.operation_number,clientId:x.client_id,client:cs[x.client_id]?.name||'',supplierId:x.supplier_id,sellerId:x.seller_id,tourId:x.tour_id,customerName:x.client_name,issueDate:x.issue_date,serviceDate:x.service_date,time:x.service_time,place:x.pickup_place||'',dropOff:x.drop_off||'',pax:x.passengers,unitCost:Number(x.unit_cost||0),subtotal:Number(x.subtotal||0),taxRate:Number(x.tax_rate ?? 13),tax:Number(x.tax_amount||0),total:Number(x.total||0),currency:x.currency||'USD',notes:x.notes||'',paymentStatus:x.payment_status||'Pendiente',paymentDate:x.payment_date,paymentReceipt:x.payment_receipt,saleId:x.sale_id,status:x.status||'active',cancellationReason:x.cancellation_reason||'',cancellationNotes:x.cancellation_notes||'',cancelledAt:x.cancelled_at||null,cancelledByUserId:x.cancelled_by_user_id||null,cancelledByUser:usersById[x.cancelled_by_user_id]?.name||'',updatedAt:x.updated_at,updatedByUserId:x.updated_by_user_id||null,updatedByUser:usersById[x.updated_by_user_id]?.name||'',seller:vs[x.seller_id]?.name||'',tour:savedName('order',x.id,x.tour_id)||ts[x.tour_id]?.name||'',items:orderItemsByOrder[x.id]||[]})),
+    orders: orders.rows.map(x=>({customerQuote:x.customer_quote||null,id:x.id,number:x.number,op:x.operation_number,clientId:x.client_id,client:cs[x.client_id]?.name||'',supplierId:x.supplier_id,sellerId:x.seller_id,tourId:x.tour_id,customerName:x.client_name,issueDate:x.issue_date,serviceDate:x.service_date,time:x.service_time,place:x.pickup_place||'',dropOff:x.drop_off||'',pax:x.passengers,unitCost:Number(x.unit_cost||0),subtotal:Number(x.subtotal||0),taxRate:Number(x.tax_rate ?? 13),tax:Number(x.tax_amount||0),total:Number(x.total||0),currency:x.currency||'USD',notes:x.notes||'',paymentStatus:x.payment_status||'Pendiente',paymentDate:x.payment_date,paymentReceipt:x.payment_receipt,saleId:x.sale_id,status:x.status||'active',cancellationReason:x.cancellation_reason||'',cancellationNotes:x.cancellation_notes||'',cancelledAt:x.cancelled_at||null,cancelledByUserId:x.cancelled_by_user_id||null,cancelledByUser:usersById[x.cancelled_by_user_id]?.name||'',updatedAt:x.updated_at,updatedByUserId:x.updated_by_user_id||null,updatedByUser:usersById[x.updated_by_user_id]?.name||'',seller:vs[x.seller_id]?.name||'',tour:savedName('order',x.id,x.tour_id)||ts[x.tour_id]?.name||'',items:orderItemsByOrder[x.id]||[]})),
     sales: sales.rows.map(x=>({id:x.id,number:x.number,op:x.operation_number,orderId:orders.rows.find(o=>o.sale_id===x.id)?.id||null,clientId:x.client_id,customerName:x.client_name,tourId:x.tour_id,tour:savedName('sale',x.id,x.tour_id)||ts[x.tour_id]?.name||'',sellerId:x.seller_id,seller:vs[x.seller_id]?.name||'',serviceDate:x.service_date,pax:x.passengers,unitPrice:Number(x.unit_price||0),discount:Number(x.discount_percent||0),subtotal:Number(x.subtotal||0),discountAmount:Number(x.discount_amount||0),taxableAmount:Number(x.taxable_amount||0),taxRate:Number(x.tax_rate ?? 13),tax:Number(x.tax_amount||0),total:Number(x.total||0),currency:x.currency||'USD',paymentMethod:x.payment_method||'',gtiReference:x.gti_reference||'',receiveStatus:x.receive_status||'Histórico',receivedBy:usersById[x.received_by_user_id]?.name||'',receivedAt:x.received_at,receiveNote:x.receive_note||'',items:saleItemsBySale[x.id]||[]})),
     payments: payments.rows.map(x=>({id:x.id,number:x.number,supplierId:x.supplier_id,date:x.payment_date,receipt:x.receipt_number,total:Number(x.total||0),notes:x.notes||'',prepayment:x.is_prepayment,orderIds:links.rows.filter(l=>l.payment_id===x.id).map(l=>l.purchase_order_id)})),
     users: users.rows.map(x=>({id:x.id,name:x.name,email:x.email,role:x.role,active:x.active})),
@@ -2999,7 +3080,12 @@ async function replaceState(client, db, actorId) {
       const sent=Array.isArray(sale.items)?sale.items:[];
       if(!tmCorrectionLinesMatch(source,sent)||sale.clientId!==order.client_id||sale.sellerId!==order.seller_id||String(sale.customerName||'').trim()!==String(order.client_name||'').trim()||tmCorrectionDate(sale.serviceDate)!==tmCorrectionDate(order.service_date)||(order.currency||'USD')!=='USD')
         throw tmCorrectionError('Los servicios o datos de la OC cambiaron. Actualice la pantalla antes de facturar.');
-      for(let i=0;i<source.length;i++){sent[i].description=source[i].description;sent[i].tour=source[i].description;}
+      for(let i=0;i<source.length;i++){sent[i].description=source[i].description;sent[i].tour=source[i].description;sent[i].position=i;}
+      for(const item of sale.items){tmOCScaled(item.quantity,.01,100000,'Cantidad');tmOCScaled(item.unitPrice,.01,100000000,'Precio de venta');}
+      tmOCValidateInvoice(order.customer_quote,sale);
+      const discount=tmOCScaled(sale.discount??0,0,100,'Descuento')/100,taxRate=Number(sale.taxRate??13);
+      if(![0,13].includes(taxRate))throw tmCorrectionError('IVA de venta inválido.',400);
+      tmOCSaleTotals(sale.items,discount,taxRate);
       sale.currency='USD';
       newSaleOrders.set(sale.id,linkedOrder.id);
     }
@@ -3065,26 +3151,17 @@ async function replaceState(client, db, actorId) {
             throw err;
           }
 
-          subtotalItems += quantity * unitPrice;
+          subtotalItems += tmOCLineCents(quantity,unitPrice)/100;
           totalPassengers += quantity;
         }
 
         subtotalItems =
           Math.round(subtotalItems * 100) / 100;
 
-        const discountPercent =
-          Math.max(
-            0,
-            Number(x.discount || 0)
-          );
+        const discountPercent=tmOCScaled(x.discount??0,0,100,'Descuento')/100;
+        if(![0,13].includes(Number(x.taxRate??13)))throw tmCorrectionError('IVA de venta inválido.',400);
 
-        const discountAmount =
-          Math.round(
-            subtotalItems *
-            discountPercent /
-            100 *
-            100
-          ) / 100;
+        const discountAmount=tmOCPercentCents(Math.round(subtotalItems*100),discountPercent)/100;
 
         const taxableAmount =
           Math.round(
@@ -3097,13 +3174,7 @@ async function replaceState(client, db, actorId) {
             ? 13
             : 0;
 
-        const taxAmount =
-          Math.round(
-            taxableAmount *
-            taxRate /
-            100 *
-            100
-          ) / 100;
+        const taxAmount=tmOCPercentCents(Math.round(taxableAmount*100),taxRate)/100;
 
         const total =
           Math.round(
@@ -3244,9 +3315,7 @@ async function replaceState(client, db, actorId) {
               throw err;
             }
 
-            description =
-              tourResult.rows[0].name ||
-              description;
+            description = description || tourResult.rows[0].name;
           }
 
           if (!description) {
@@ -3257,12 +3326,7 @@ async function replaceState(client, db, actorId) {
             throw err;
           }
 
-          const subtotal =
-            Math.round(
-              quantity *
-              unitPrice *
-              100
-            ) / 100;
+          const subtotal = tmOCLineCents(quantity,unitPrice)/100;
 
           incomingItemIds.push(itemId);
 
@@ -3490,6 +3554,7 @@ async function startServer() {
     await tmCorrectionPrepareAudit();
     await tmTourRatesReady;
     await tmRatePrepareImport();
+    await tmOCPrepareQuote();
     await reconcileSaleLinks();
 
     app.listen(port, () => {
