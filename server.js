@@ -2991,9 +2991,9 @@ async function replaceState(client, db, actorId) {
       }
       const already=await tmCorrectionFindSale(client,order);
       if(already)throw tmCorrectionError('La OC ya tiene factura. Actualice la pantalla.');
-      const source=(await client.query("SELECT tour_id,description,quantity FROM purchase_order_items WHERE purchase_order_id=$1 AND active=TRUE ORDER BY position,created_at,id FOR UPDATE",[order.id])).rows;
+      const source=(await client.query("SELECT p.tour_id,COALESCE(NULLIF(BTRIM(p.description),''),(SELECT n.name FROM tour_document_names n WHERE n.kind='order_item' AND n.document_id=p.id AND n.tour_id=p.tour_id),(SELECT t.name FROM tours t WHERE t.id=p.tour_id),'Servicio') AS description,p.quantity FROM purchase_order_items p WHERE p.purchase_order_id=$1 AND p.active=TRUE ORDER BY p.position,p.created_at,p.id FOR UPDATE OF p",[order.id])).rows;
       if(!source.length){
-        const t=(await client.query('SELECT name FROM tours WHERE id=$1',[order.tour_id])).rows[0];
+        const t=(await client.query("SELECT COALESCE((SELECT n.name FROM tour_document_names n WHERE n.kind='order' AND n.document_id=$2 AND n.tour_id=t.id),t.name) AS name FROM tours t WHERE t.id=$1",[order.tour_id,order.id])).rows[0];
         source.push({tour_id:order.tour_id,description:t?.name||'Servicio',quantity:order.passengers});
       }
       const sent=Array.isArray(sale.items)?sale.items:[];
