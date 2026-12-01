@@ -2791,7 +2791,7 @@ app.patch('/api/sales/:id/receive', async (req,res) => {
     return res.status(403).json({error:'No tiene permiso para confirmar dinero recibido.'});
 
   const note=String(req.body?.note||'').trim();
-  const expectedTotal=Number(req.body?.expectedTotal);
+  const expectedTotal=tmCorrectionRound(req.body?.expectedTotal);
   if(req.body?.expectedTotal==null||!Number.isFinite(expectedTotal))return res.status(409).json({error:'Actualice la pantalla para verificar el importe antes de confirmar.'});
   if(note.length>1000)
     return res.status(400).json({error:'La observación es demasiado extensa.'});
