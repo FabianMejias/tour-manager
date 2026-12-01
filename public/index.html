@@ -1321,6 +1321,44 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(-
 @media(max-width:850px){#payHistoryPanel .tm-ph-filters{grid-template-columns:1fr 1fr}}
 @media(max-width:480px){#payHistoryPanel .tm-ph-summary{grid-template-columns:1fr}#payHistoryPanel .tm-ph-heading{align-items:flex-start}}
 </style>
+<style>
+#payPendingPanel .tm-pp-filters{display:grid;grid-template-columns:minmax(155px,1fr) minmax(155px,1fr) minmax(160px,1fr) minmax(210px,1.5fr);gap:10px;margin-bottom:10px;align-items:end}
+#payPendingPanel .tm-pp-filters label,#payPendingPanel .tm-pp-quick label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:650;color:#475569;min-width:0}
+#payPendingPanel .tm-pp-filters input,#payPendingPanel .tm-pp-filters select,#payPendingPanel .tm-pp-quick select{height:38px;box-sizing:border-box;width:100%;min-width:0;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#1e293b;padding:6px 9px;margin:0;font-size:13px}
+#payPendingPanel .tm-pp-quick{display:flex;align-items:end;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0 12px}
+#payPendingPanel .tm-pp-buttons{display:flex;flex-wrap:wrap;gap:6px}
+#payPendingPanel .tm-pp-buttons button{padding:7px 11px;font-size:12px}
+#payPendingPanel .tm-pp-quick label{min-width:155px}
+#payPendingPanel .tm-pp-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:10px}
+#payPendingPanel .tm-pp-summary>div{display:flex;flex-direction:column;gap:4px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 14px}
+#payPendingPanel .tm-pp-summary small{font-size:11px;font-weight:750;text-transform:uppercase;color:#64748b}
+#payPendingPanel .tm-pp-summary strong{font-size:21px;font-variant-numeric:tabular-nums;color:#0f766e;overflow-wrap:anywhere}
+#payPendingPanel .tm-pp-range{font-size:12px;color:#64748b;margin:8px 0 10px}
+#payPendingPanel .tm-pp-list{border:1px solid #e2e8f0;border-radius:10px;overflow:hidden}
+#payPendingPanel .tm-pp-list-head,#payPendingPanel .pay-supplier summary{display:grid;grid-template-columns:minmax(0,1fr) 120px 145px 24px;gap:10px;align-items:center;padding:9px 12px}
+#payPendingPanel .tm-pp-list-head{font-size:11px;text-transform:uppercase;font-weight:750;color:#64748b;background:#f1f5f9}
+#payPendingPanel .tm-pp-list-head span:nth-child(2),#payPendingPanel .tm-pp-count{text-align:center}
+#payPendingPanel .tm-pp-list-head span:nth-child(3),#payPendingPanel .pay-total{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+#payPendingPanel .pay-supplier{margin:0;border:0;border-top:1px solid #e2e8f0;border-radius:0}
+#payPendingPanel .pay-supplier[open] summary{background:#eef7f5}
+#payPendingPanel .pay-supplier summary{min-height:22px;font-size:14px}
+#payPendingPanel .tm-pp-count{color:#64748b;font-size:12px}
+#payPendingPanel .pay-total{color:#0f766e}
+#payPendingPanel .pay-table table{font-size:13px}
+#payPendingPanel .pay-table th,#payPendingPanel .pay-table td{padding:7px 9px;vertical-align:middle;line-height:1.35}
+#payPendingPanel .tm-pp-money{text-align:right;white-space:nowrap}
+#payPendingPanel .tm-pp-date{white-space:nowrap}
+#payPendingPanel .tm-pp-row-actions{display:flex;gap:5px;flex-wrap:wrap}
+#payPendingPanel .tm-pp-row-actions button{padding:6px 9px;white-space:nowrap;font-size:12px}
+#payPendingPanel .tm-pp-selection{position:sticky;bottom:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;padding:10px 12px;border:1px solid #dbe5e8;border-radius:10px;background:#fff;box-shadow:0 -3px 12px rgba(15,23,42,.06)}
+#payPendingPanel .tm-pp-selection-info{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+#payPendingPanel .tm-pp-selection-info small{color:#64748b}
+#payPendingPanel .tm-pp-selection-info strong{color:#0f766e;font-size:19px}
+#payPendingPanel .tm-pp-selection-info span{font-size:12px;color:#92400e}
+#payPendingPanel button:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:850px){#payPendingPanel .tm-pp-filters{grid-template-columns:1fr 1fr}#payPendingPanel .tm-pp-list-head,#payPendingPanel .pay-supplier summary{grid-template-columns:minmax(0,1fr) 74px 110px 18px;gap:6px;padding:8px}}
+@media(max-width:450px){#payPendingPanel .tm-pp-summary{grid-template-columns:1fr}#payPendingPanel .tm-pp-list-head,#payPendingPanel .pay-supplier summary{grid-template-columns:minmax(0,1fr) 48px 91px 15px}}
+</style>
 </head>
 <body><div id="tm-auth-screen" style="display:none;position:fixed;inset:0;background:#f4f6f8;z-index:9999;align-items:center;justify-content:center;padding:20px">
   <div style="background:#fff;border:1px solid #ddd;border-radius:14px;padding:28px;width:min(430px,100%);box-shadow:0 10px 30px #0001">
@@ -6011,57 +6049,26 @@ function payments(){
  </div>
 
  <div class="card" id="payPendingPanel">
-
-   <div class="filters">
-
-     <div class="field">
-       <label>Fecha de servicio desde</label>
-       <input id="payDateFrom" type="date" onchange="renderPayments()">
-     </div>
-
-     <div class="field">
-       <label>Fecha de corte / servicio hasta</label>
-       <input id="payDateTo" type="date" onchange="renderPayments()">
-     </div>
-
-     <div class="field">
-       <label>Proveedor</label>
-       <select id="paySupplier" onchange="renderPayments()">
-         <option value="">Todos los proveedores</option>
-         ${db.suppliers.map(s=>`
-           <option value="${s.id}">
-             ${esc(s.name)}
-           </option>
-         `).join('')}
-       </select>
-     </div>
-
-     <div class="field">
-       <label>Buscar OC / operación / cliente</label>
-       <input
-         id="paySearch"
-         placeholder="OC, operación o cliente"
-         oninput="renderPayments()">
-     </div>
-
-   </div>
-
-   <div id="pendingPayments"></div>
-
-   <div class="actions">
-     <button class="secondary" onclick="paySelectAll()">
-       Seleccionar todos
-     </button>
-
-     <button class="secondary" onclick="payClear()">
-       Limpiar selección
-     </button>
-
-     <button class="primary" onclick="payOpenForm()">
-       Aplicar pago
-     </button>
-   </div>
-
+ <div class="tm-pp-filters">
+ <label>Fecha de servicio desde<input id="payDateFrom" type="date" onchange="renderPayPending()"></label>
+ <label>Fecha de corte / servicio hasta<input id="payDateTo" type="date" onchange="renderPayPending()"></label>
+ <label>Proveedor<select id="paySupplier" onchange="renderPayPending()"><option value="">Todos los proveedores</option>${db.suppliers.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'es')).map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></label>
+ <label>Buscar OC / cliente / servicio<input id="paySearch" type="search" placeholder="OC, cliente, servicio o proveedor..." oninput="renderPayPending()"></label>
+ </div>
+ <div class="tm-pp-quick">
+ <div class="tm-pp-buttons">
+ <button type="button" data-pp-range="all" onclick="tmPayPendingRange('all')">Todos los pendientes</button>
+ <button type="button" data-pp-range="today" onclick="tmPayPendingRange('today')">Corte a hoy</button>
+ <button type="button" data-pp-range="month" onclick="tmPayPendingRange('month')">Este mes</button>
+ <button type="button" data-pp-range="future" onclick="tmPayPendingRange('future')">Servicios futuros</button>
+ </div>
+ <label>Ordenar por<select id="tmPayPendingSort" onchange="renderPayPending(true)"><option value="name">Proveedor A–Z</option><option value="high">Mayor saldo</option><option value="low">Menor saldo</option><option value="count">Más OC pendientes</option></select></label>
+ </div>
+ <div id="pendingPayments"></div>
+ <div class="tm-pp-selection">
+ <div class="tm-pp-selection-info"><small id="tmPayPendingCount">0 OC seleccionadas</small><strong id="tmPayPendingSelectedTotal">$0.00</strong><span id="tmPayPendingWarning" role="status"></span></div>
+ <div class="tm-pp-buttons"><button type="button" class="secondary" onclick="paySelectAll()">Seleccionar todos</button><button type="button" class="secondary" onclick="payClear()">Limpiar selección</button><button type="button" class="primary" id="tmPayPendingApply" onclick="payOpenForm()" disabled>Aplicar pago</button></div>
+ </div>
  </div>
 
  <div class="card" id="payHistoryPanel">
@@ -6203,294 +6210,82 @@ function payTab(tab){
  $('payTabPending').classList.toggle('primary',tab==='pending');
  $('payTabHistory').classList.toggle('primary',tab==='history');
 }
-function renderPayments(){
- payTab(paymentTab);
 
- const sf=$('paySupplier')?.value||'';
- const q=($('paySearch')?.value||'').trim().toLowerCase();
-
- const from=$('payDateFrom')?.value||'';
- const to=$('payDateTo')?.value||'';
-
- /*
-  * ==========================================================
-  * CxP
-  *
-  * IMPORTANTE:
-  * El filtro utiliza serviceDate.
-  * NO utiliza fecha de creación de la OC.
-  * NO utiliza fecha de pago.
-  * ==========================================================
-  */
-
- if(from && to && from>to){
-
-   $('pendingPayments').innerHTML=`
-     <div class="notice">
-       <b>Rango de fechas inválido.</b><br>
-       La fecha desde no puede ser posterior a la fecha hasta.
-     </div>
-   `;
-
- } else {
-
-   const rows=db.orders
-     .filter(o=>{
-
-       // Solo pendientes
-       if(o.paymentStatus==='Pagado'||o.status==='cancelled')return false;
-
-       // Filtro proveedor
-       if(sf && o.supplierId!==sf)return false;
-
-       // Fecha real del servicio
-       const service=String(
-         dateOnly(o.serviceDate)||''
-       ).slice(0,10);
-
-       if(from && service<from)return false;
-       if(to && service>to)return false;
-
-       // Búsqueda
-       if(q){
-
-         const text=[
-           o.number,
-           o.op,
-           o.customerName,
-           tmOrderServiceNames(o),
-           supplier(o.supplierId)
-         ]
-         .join(' ')
-         .toLowerCase();
-
-         if(!text.includes(q))return false;
-       }
-
-       return true;
-
-     })
-     .sort((a,b)=>{
-
-       const da=String(
-         dateOnly(a.serviceDate)||''
-       );
-
-       const dbb=String(
-         dateOnly(b.serviceDate)||''
-       );
-
-       return da.localeCompare(dbb)
-         || a.number.localeCompare(b.number);
-
-     });
-
-
-   /*
-    * Agrupar por proveedor
-    */
-
-   const supplierGroups={};
-
-   rows.forEach(o=>{
-
-     const sid=o.supplierId||'sin-proveedor';
-
-     if(!supplierGroups[sid]){
-
-       supplierGroups[sid]={
-         supplierId:o.supplierId,
-         name:supplier(o.supplierId),
-         orders:[],
-         total:0
-       };
-
-     }
-
-     supplierGroups[sid].orders.push(o);
-
-     supplierGroups[sid].total+=Number(
-       o.total||0
-     );
-
-   });
-
-
-   const groups=Object.values(
-     supplierGroups
-   );
-
-   const grandTotal=rows.reduce(
-     (a,o)=>a+Number(o.total||0),
-     0
-   );
-
-
-   /*
-    * Resumen CxP
-    */
-
-   const summary=`
-
-     <div style="
-       display:grid;
-       grid-template-columns:
-         repeat(3,minmax(0,1fr));
-       gap:12px;
-       margin-bottom:18px;
-     ">
-
-       <div style="
-         padding:16px;
-         border:1px solid #e2e8ee;
-         border-radius:14px;
-         background:#f8fafc;
-       ">
-         <small style="color:#64748b">
-           Proveedores
-         </small>
-
-         <div style="
-           font-size:24px;
-           font-weight:700;
-           margin-top:5px;
-         ">
-           ${groups.length}
-         </div>
-       </div>
-
-
-       <div style="
-         padding:16px;
-         border:1px solid #e2e8ee;
-         border-radius:14px;
-         background:#f8fafc;
-       ">
-         <small style="color:#64748b">
-           Servicios pendientes
-         </small>
-
-         <div style="
-           font-size:24px;
-           font-weight:700;
-           margin-top:5px;
-         ">
-           ${rows.length}
-         </div>
-       </div>
-
-
-       <div style="
-         padding:16px;
-         border:1px solid #e2e8ee;
-         border-radius:14px;
-         background:#f8fafc;
-       ">
-         <small style="color:#64748b">
-           Total CxP
-         </small>
-
-         <div style="
-           font-size:24px;
-           font-weight:700;
-           margin-top:5px;
-         ">
-           ${payCurrencyTotals(rows)}
-         </div>
-       </div>
-
-     </div>
-
-   `;
-
-
-   const rangeText=
-     from||to
-
-       ? `<div style="
-            margin-bottom:14px;
-            color:#64748b;
-            font-size:13px;
-          ">
-            Servicios desde
-            <b>
-              ${from
-                ? displayServiceDate(from)
-                : 'el inicio'}
-            </b>
-            hasta
-            <b>
-              ${to
-                ? displayServiceDate(to)
-                : 'el final'}
-            </b>
-          </div>`
-
-       : `<div style="
-            margin-bottom:14px;
-            color:#64748b;
-            font-size:13px;
-          ">
-            Mostrando todas las OCs pendientes de pago.
-          </div>`;
-
-
-   /*
-    * Proveedores
-    */
-
-   const groupedHtml=groups.map((g,index)=>`
-     <details class="pay-supplier" ${q||sf?'open':''}>
-       <summary>
-         <span><strong>${esc(g.name)}</strong><br><small>${g.orders.length} OC${g.orders.length===1?'':'s'} pendiente${g.orders.length===1?'':'s'}</small></span>
-         <strong class="pay-total">${payCurrencyTotals(g.orders)}</strong>
-         <span class="pay-chevron" aria-hidden="true">⌄</span>
-       </summary>
-       <div class="pay-table">
-         <table>
-           <thead><tr>
-             <th><input type="checkbox" aria-label="Seleccionar todas las OC de ${esc(g.name)}" onchange="document.querySelectorAll('.payGroup-${index}').forEach(x=>x.checked=this.checked)"></th>
-             <th>OC</th><th>Cliente</th><th>Servicio</th><th>Fecha</th><th>Total</th><th>Acciones</th>
-           </tr></thead>
-           <tbody>${g.orders.map(o=>`
-             <tr>
-               <td><input class="payItem payGroup-${index}" type="checkbox" value="${esc(o.id)}"></td>
-               <td><b>${esc(o.number)}</b></td>
-               <td>${esc(o.customerName)}</td>
-               <td>${esc(tmOrderServiceLabel(o))}</td>
-               <td>${displayServiceDate(o.serviceDate)}${o.time?`<br><small>${formatServiceTime(o.time)}</small>`:''}</td>
-               <td><b>${payMoney(o.total,o.currency||'USD')}</b>${dateOnly(o.serviceDate)>localDate()?'<br><small>Prepago</small>':''}</td>
-               <td><button class="secondary" onclick="previewOrder('${o.id}')">Ver OC</button>${o.saleId?`<button class="secondary" onclick="previewSale('${o.saleId}')">Ver factura</button>`:''}</td>
-             </tr>`).join('')}</tbody>
-         </table>
-       </div>
-     </details>
-   `).join('');
-
-   $('pendingPayments').innerHTML=rows.length
-
-     ? summary+rangeText+groupedHtml
-
-     : `<div class="empty">
-
-          ${summary}
-
-          <b>
-            No hay OCs pendientes de pago
-            con estos filtros.
-          </b>
-
-        </div>`;
-
- }
-
-
- renderPayHistory();
-
+function renderPayments(){payTab(paymentTab);renderPayPending();renderPayHistory();}
+function tmPayPendingDate(){
+ const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Costa_Rica',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+ return ['year','month','day'].map(k=>p.find(x=>x.type===k).value).join('-');
 }
-
-function paySelectAll(force){const items=document.querySelectorAll('.payItem');items.forEach(x=>x.checked=force===undefined?true:force)}
-function payClear(){document.querySelectorAll('.payItem').forEach(x=>x.checked=false);if($('payAll'))$('payAll').checked=false}
+function tmPayPendingBounds(mode,today){
+ if(mode==='today')return {from:'',to:today};
+ const [y,m,d]=today.split('-').map(Number);
+ if(mode==='month')return {from:today.slice(0,7)+'-01',to:new Date(Date.UTC(y,m,0)).toISOString().slice(0,10)};
+ if(mode==='future')return {from:new Date(Date.UTC(y,m-1,d+1)).toISOString().slice(0,10),to:''};
+ return {from:'',to:''};
+}
+function tmPayPendingRange(mode){
+ const r=tmPayPendingBounds(mode,tmPayPendingDate());
+ $('payDateFrom').value=r.from;$('payDateTo').value=r.to;renderPayPending();
+}
+function tmPayPendingRows(orders,{from,to,supplierId,search}){
+ const terms=tmPayHistoryNormalize(search).split(/\s+/).filter(Boolean);
+ return orders.filter(o=>{
+ if(o.paymentStatus==='Pagado'||o.status==='cancelled')return false;
+ if(supplierId&&o.supplierId!==supplierId)return false;
+ const date=dateOnly(o.serviceDate);
+ if(from&&date<from)return false;
+ if(to&&date>to)return false;
+ if(!terms.length)return true;
+ const haystack=tmPayHistoryNormalize([o.number,tmCompactNumber(o.number),o.op,tmCompactNumber(o.op),o.customerName,tmOrderServiceNames(o),supplier(o.supplierId)].join(' '));
+ return terms.every(t=>haystack.includes(t));
+ }).sort((a,b)=>dateOnly(a.serviceDate).localeCompare(dateOnly(b.serviceDate))||String(a.number||'').localeCompare(String(b.number||''),'es',{numeric:true}));
+}
+function tmPayPendingTotal(orders){return orders.reduce((sum,o)=>sum+Math.round(Number(o.total||0)*100),0)/100;}
+function tmPayPendingGroups(rows,sort){
+ const map=new Map();
+ for(const o of rows){const id=o.supplierId||'sin-proveedor';if(!map.has(id))map.set(id,{id,name:supplier(o.supplierId)||'Sin proveedor',orders:[]});map.get(id).orders.push(o);}
+ const groups=[...map.values()].map(g=>({...g,total:tmPayPendingTotal(g.orders)}));
+ return groups.sort((a,b)=>(sort==='high'?b.total-a.total:sort==='low'?a.total-b.total:sort==='count'?b.orders.length-a.orders.length:0)||a.name.localeCompare(b.name,'es',{sensitivity:'base'}));
+}
+function renderPayPending(preserveSelection=false){
+ const host=$('pendingPayments');if(!host)return;
+ const from=$('payDateFrom').value,to=$('payDateTo').value,supplierId=$('paySupplier').value,search=$('paySearch').value,today=tmPayPendingDate();
+ const checked=new Set(preserveSelection?[...host.querySelectorAll('.payItem:checked')].map(x=>x.value):[]);
+ const open=new Set([...host.querySelectorAll('.pay-supplier[open]')].map(x=>x.dataset.supplier));
+ for(const btn of document.querySelectorAll('#payPendingPanel [data-pp-range]')){
+ const bounds=tmPayPendingBounds(btn.dataset.ppRange,today),active=bounds.from===from&&bounds.to===to;
+ btn.classList.toggle('primary',active);btn.classList.toggle('secondary',!active);btn.setAttribute('aria-pressed',String(active));
+ }
+ if(from&&to&&from>to){host.innerHTML='<div class="notice"><b>Rango de fechas inválido.</b><br>La fecha desde no puede ser posterior a la fecha hasta.</div>';tmPayPendingUpdateSelection();return;}
+ const rows=tmPayPendingRows(db.orders,{from,to,supplierId,search}),groups=tmPayPendingGroups(rows,$('tmPayPendingSort').value);
+ const rangeText=from||to?'Servicios desde '+(from?displayServiceDate(from):'el inicio')+' hasta '+(to?displayServiceDate(to):'el final'):'Mostrando todas las OC pendientes de pago.';
+ const summary=`<div class="tm-pp-summary"><div><small>Proveedores</small><strong>${groups.length}</strong></div><div><small>OC pendientes</small><strong>${rows.length}</strong></div><div><small>Total CxP · USD</small><strong>${money(tmPayPendingTotal(rows))}</strong></div></div><div class="tm-pp-range">${esc(rangeText)}</div>`;
+ const groupedHtml=groups.map((g,index)=>`
+ <details class="pay-supplier" data-supplier="${esc(g.id)}" ${search.trim()||supplierId||open.has(g.id)?'open':''}>
+ <summary><strong class="tm-pp-name">${esc(g.name)}</strong><span class="tm-pp-count">${g.orders.length} OC</span><strong class="pay-total">${money(g.total)}</strong><span class="pay-chevron" aria-hidden="true">⌄</span></summary>
+ <div class="pay-table"><table><thead><tr>
+ <th><input class="tm-pp-group-check" type="checkbox" aria-label="Seleccionar todas las OC de ${esc(g.name)}" onchange="tmPayPendingGroupCheck(this)"></th><th>OC</th><th>Cliente</th><th>Servicio</th><th>Fecha</th><th class="tm-pp-money">Total USD</th><th>Acciones</th>
+ </tr></thead><tbody>${g.orders.map(o=>`
+ <tr><td><input class="payItem payGroup-${index}" type="checkbox" value="${esc(o.id)}" ${checked.has(o.id)?'checked':''} aria-label="Seleccionar OC ${esc(o.number)}" onchange="tmPayPendingUpdateSelection()"></td>
+ <td title="${esc(o.number)}"><b>${esc(tmCompactNumber(o.number))}</b></td><td>${esc(o.customerName)}</td><td>${esc(tmOrderServiceLabel(o))}</td>
+ <td class="tm-pp-date">${displayServiceDate(o.serviceDate)}${o.time?`<br><small>${formatServiceTime(o.time)}</small>`:''}</td>
+ <td class="tm-pp-money"><b>${money(o.total)}</b>${dateOnly(o.serviceDate)>today?'<br><small>Prepago</small>':''}</td>
+ <td><div class="tm-pp-row-actions"><button type="button" class="secondary" onclick="previewOrder('${esc(o.id)}')">Ver OC</button>${o.saleId?`<button type="button" class="secondary" onclick="previewSale('${esc(o.saleId)}')">Ver factura</button>`:''}</div></td></tr>`).join('')}</tbody></table></div></details>`).join('');
+ host.innerHTML=summary+(rows.length?`<div class="tm-pp-list"><div class="tm-pp-list-head"><span>Proveedor</span><span>OC pendientes</span><span>Saldo USD</span><span></span></div>${groupedHtml}</div>`:'<div class="empty"><b>No hay OC pendientes de pago con estos filtros.</b></div>');
+ tmPayPendingUpdateSelection();
+}
+function tmPayPendingGroupCheck(box){const group=box.closest('.pay-supplier');if(group)group.querySelectorAll('.payItem').forEach(x=>x.checked=box.checked);tmPayPendingUpdateSelection();}
+function tmPayPendingUpdateSelection(){
+ const count=$('tmPayPendingCount'),total=$('tmPayPendingSelectedTotal'),warning=$('tmPayPendingWarning'),apply=$('tmPayPendingApply');
+ if(!count||!total||!warning||!apply)return;
+ const os=selectedOrders(),multiple=new Set(os.map(o=>o.supplierId)).size>1,mixed=new Set(os.map(o=>o.currency||'USD')).size>1;
+ count.textContent=os.length+' OC seleccionadas';total.textContent=money(tmPayPendingTotal(os));
+ warning.textContent=multiple?'Seleccione OC de un solo proveedor para aplicar el pago.':mixed?'Seleccione OC de una sola moneda para aplicar el pago.':'';
+ apply.disabled=!os.length||multiple||mixed;
+ document.querySelectorAll('#payPendingPanel .pay-supplier').forEach(group=>{const items=[...group.querySelectorAll('.payItem')],n=items.filter(x=>x.checked).length,box=group.querySelector('.tm-pp-group-check');if(box){box.checked=items.length>0&&n===items.length;box.indeterminate=n>0&&n<items.length;}});
+}
+function paySelectAll(force){document.querySelectorAll('#payPendingPanel .payItem').forEach(x=>x.checked=force===undefined?true:force);tmPayPendingUpdateSelection();}
+function payClear(){paySelectAll(false);}
 function selectedOrders(){return [...document.querySelectorAll('.payItem:checked')].map(x=>db.orders.find(o=>o.id===x.value)).filter(Boolean)}
 let pendingPaymentOrderIds=[];
 function payOpenForm(){
