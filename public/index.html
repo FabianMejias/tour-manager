@@ -1291,6 +1291,36 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(-
 .tm-oc-tour-popup-empty{padding:14px 12px;font-size:14px;color:#64748b}
 @media print{.tm-oc-tour-popup{display:none!important}}
 </style>
+<style>
+#payHistoryPanel .tm-ph-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+#payHistoryPanel .tm-ph-heading h3{margin:0 0 4px}
+#payHistoryPanel .tm-ph-heading small,#payHistoryPanel .tm-ph-date{color:#64748b;font-size:12px}
+#payHistoryPanel .tm-ph-filters{display:grid;grid-template-columns:140px 130px minmax(170px,1fr) minmax(230px,1.5fr);gap:10px;align-items:end;margin-bottom:12px}
+#payHistoryPanel .tm-ph-filters label{display:flex;flex-direction:column;gap:5px;color:#475569;font-size:12px;font-weight:650;min-width:0}
+#payHistoryPanel .tm-ph-filters input,#payHistoryPanel .tm-ph-filters select{width:100%;height:38px;box-sizing:border-box;padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#1e293b;font-size:13px;margin:0}
+#payHistoryPanel .tm-ph-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:12px}
+#payHistoryPanel .tm-ph-summary>div{display:flex;flex-direction:column;gap:4px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:11px 14px}
+#payHistoryPanel .tm-ph-summary small{font-size:11px;font-weight:750;color:#64748b;text-transform:uppercase}
+#payHistoryPanel .tm-ph-summary strong{font-size:20px;color:#0f766e;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#payHistoryPanel .tm-ph-summary .tm-ph-period{font-size:15px}
+#payHistoryPanel .tm-ph-table-wrap{overflow:auto;border:1px solid #e2e8f0;border-radius:9px}
+#payHistoryPanel .tm-ph-table{width:100%;margin:0;border:0;font-size:13px;min-width:690px}
+#payHistoryPanel .tm-ph-table th,#payHistoryPanel .tm-ph-table td{padding:8px 10px;vertical-align:middle;border-left:0;border-right:0;line-height:1.35}
+#payHistoryPanel .tm-ph-table th{white-space:nowrap;color:#334155}
+#payHistoryPanel .tm-ph-table tbody tr:nth-child(even){background:#f8fafc}
+#payHistoryPanel .tm-ph-table tbody tr:hover{background:#edf7f5}
+#payHistoryPanel .tm-ph-number,#payHistoryPanel .tm-ph-money{white-space:nowrap;font-variant-numeric:tabular-nums}
+#payHistoryPanel .tm-ph-money{text-align:right}
+#payHistoryPanel .tm-ph-date{display:block;margin-top:2px}
+#payHistoryPanel .tm-ph-reference{overflow-wrap:anywhere;max-width:350px}
+#payHistoryPanel .tm-ph-ocs{max-width:160px;overflow-wrap:anywhere}
+#payHistoryPanel .tm-ph-view{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;padding:6px 9px;font-size:12px}
+#payHistoryPanel .tm-ph-pagination{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:12px;color:#64748b}
+#payHistoryPanel .tm-ph-pagination>div{display:flex;gap:5px;flex-wrap:wrap}
+#payHistoryPanel .tm-ph-pagination button{padding:6px 10px;font-size:12px}
+@media(max-width:850px){#payHistoryPanel .tm-ph-filters{grid-template-columns:1fr 1fr}}
+@media(max-width:480px){#payHistoryPanel .tm-ph-summary{grid-template-columns:1fr}#payHistoryPanel .tm-ph-heading{align-items:flex-start}}
+</style>
 </head>
 <body><div id="tm-auth-screen" style="display:none;position:fixed;inset:0;background:#f4f6f8;z-index:9999;align-items:center;justify-content:center;padding:20px">
   <div style="background:#fff;border:1px solid #ddd;border-radius:14px;padding:28px;width:min(430px,100%);box-shadow:0 10px 30px #0001">
@@ -6035,38 +6065,135 @@ function payments(){
  </div>
 
  <div class="card" id="payHistoryPanel">
-
-   <h3>Historial de pagos</h3>
-
-   <div class="filters">
-
-     <div class="field">
-       <label>Proveedor</label>
-       <select id="historySupplier" onchange="renderPayments()">
-         <option value="">Todos</option>
-         ${db.suppliers.map(s=>`
-           <option value="${s.id}">
-             ${esc(s.name)}
-           </option>
+   <div class="tm-ph-heading">
+     <div><h3>Historial de pagos</h3><small>Consulta por fecha de pago, proveedor y comprobante.</small></div>
+     <button type="button" class="secondary" onclick="tmPayHistoryReset()">Restablecer filtros</button>
+   </div>
+   <div class="tm-ph-filters">
+     <label>Mes
+       <select id="historyMonth" onchange="tmPayHistoryFilter()">${tmPayHistoryMonthOptions()}</select>
+     </label>
+     <label>Año
+       <select id="historyYear" onchange="tmPayHistoryFilter()">${tmPayHistoryYearOptions()}</select>
+     </label>
+     <label>Proveedor
+       <select id="historySupplier" onchange="tmPayHistoryFilter()">
+         <option value="">Todos los proveedores</option>
+         ${db.suppliers.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'es')).map(s=>`
+           <option value="${esc(s.id)}" ${s.id===tmPayHistoryState.supplier?'selected':''}>${esc(s.name)}</option>
          `).join('')}
        </select>
-     </div>
-
-     <div class="field">
-       <label>Buscar pago / OC / comprobante</label>
-       <input
-         id="historySearch"
-         placeholder="Pago, OC o comprobante"
-         oninput="renderPayments()">
-     </div>
-
+     </label>
+     <label>Buscar pago / OC / comprobante
+       <input id="historySearch" type="search" value="${esc(tmPayHistoryState.search)}" placeholder="Pago, OC, proveedor o comprobante..." oninput="tmPayHistoryFilter()">
+     </label>
    </div>
-
    <div id="paymentHistory"></div>
 
  </div>`
 }
 
+
+
+const TM_PAY_HISTORY_PAGE_SIZE=50;
+const TM_PAY_HISTORY_MONTHS=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+function tmPayHistoryToday(){
+ const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Costa_Rica',year:'numeric',month:'2-digit'}).formatToParts(new Date());
+ return {year:parts.find(x=>x.type==='year').value,month:parts.find(x=>x.type==='month').value};
+}
+let tmPayHistoryState={...tmPayHistoryToday(),supplier:'',search:'',page:1};
+function tmPayHistoryMonthOptions(){
+ return [['','Todos los meses'],...TM_PAY_HISTORY_MONTHS.map((m,i)=>[String(i+1).padStart(2,'0'),m])]
+   .map(([v,label])=>`<option value="${v}" ${v===tmPayHistoryState.month?'selected':''}>${label}</option>`).join('');
+}
+function tmPayHistoryYearOptions(){
+ const years=[...new Set([tmPayHistoryToday().year,tmPayHistoryState.year,...db.payments.map(p=>dateOnly(p.date).slice(0,4))].filter(v=>/^\d{4}$/.test(v)))].sort().reverse();
+ return [['','Todos los años'],...years.map(y=>[y,y])]
+   .map(([v,label])=>`<option value="${v}" ${v===tmPayHistoryState.year?'selected':''}>${label}</option>`).join('');
+}
+function tmPayHistoryNormalize(v){
+ return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+}
+function tmPayHistoryRows(state,payments,orders,suppliers){
+ const orderMap=new Map(orders.map(o=>[o.id,o]));
+ const supplierMap=new Map(suppliers.map(s=>[s.id,s.name]));
+ const terms=tmPayHistoryNormalize(state.search).split(/\s+/).filter(Boolean);
+ return payments.map(p=>{
+   const numbers=(p.orderIds||[]).map(id=>orderMap.get(id)?.number).filter(Boolean);
+   const name=supplierMap.get(p.supplierId)||'—';
+   const date=dateOnly(p.date);
+   const haystack=tmPayHistoryNormalize([p.number,tmCompactNumber(p.number),name,p.receipt,date,displayServiceDate(p.date),...numbers,...numbers.map(tmCompactNumber)].join(' '));
+   return {p,name,date,numbers,haystack};
+ }).filter(r=>(!state.year||r.date.slice(0,4)===state.year)&&
+    (!state.month||r.date.slice(5,7)===state.month)&&
+    (!state.supplier||r.p.supplierId===state.supplier)&&
+    terms.every(t=>r.haystack.includes(t)))
+   .sort((a,b)=>b.date.localeCompare(a.date)||String(b.p.number||'').localeCompare(String(a.p.number||''),'es',{numeric:true}));
+}
+function tmPayHistoryTotal(rows){
+ return rows.reduce((sum,r)=>sum+Math.round(Number(r.p.total||0)*100),0)/100;
+}
+function tmPayHistoryFilter(){
+ tmPayHistoryState.month=$('historyMonth').value;
+ tmPayHistoryState.year=$('historyYear').value;
+ tmPayHistoryState.supplier=$('historySupplier').value;
+ tmPayHistoryState.search=$('historySearch').value;
+ tmPayHistoryState.page=1;
+ renderPayHistory();
+}
+function tmPayHistoryReset(){
+ tmPayHistoryState={...tmPayHistoryToday(),supplier:'',search:'',page:1};
+ $('historyMonth').value=tmPayHistoryState.month;
+ $('historyYear').innerHTML=tmPayHistoryYearOptions();
+ $('historySupplier').value='';
+ $('historySearch').value='';
+ renderPayHistory();
+}
+function tmPayHistoryGo(page){
+ tmPayHistoryState.page=page;
+ renderPayHistory();
+}
+function renderPayHistory(){
+ const target=$('paymentHistory');
+ if(!target)return;
+ const rows=tmPayHistoryRows(tmPayHistoryState,db.payments,db.orders,db.suppliers);
+ const total=tmPayHistoryTotal(rows);
+ const pages=Math.max(1,Math.ceil(rows.length/TM_PAY_HISTORY_PAGE_SIZE));
+ const page=tmPayHistoryState.page=Math.min(pages,Math.max(1,tmPayHistoryState.page));
+ const start=(page-1)*TM_PAY_HISTORY_PAGE_SIZE;
+ const shown=rows.slice(start,start+TM_PAY_HISTORY_PAGE_SIZE);
+ const buttons=[];
+ for(let i=Math.max(1,page-2);i<=Math.min(pages,page+2);i++){
+   buttons.push(`<button type="button" class="${i===page?'primary':'secondary'}" ${i===page?'aria-current="page"':''} onclick="tmPayHistoryGo(${i})">${i}</button>`);
+ }
+ const period=[tmPayHistoryState.month?TM_PAY_HISTORY_MONTHS[Number(tmPayHistoryState.month)-1]:'Todos los meses',tmPayHistoryState.year||'Todos los años'].join(' · ');
+ target.innerHTML=`
+   <div class="tm-ph-summary">
+     <div><small>Total pagado · USD</small><strong>${money(total)}</strong></div>
+     <div><small>Pagos realizados</small><strong>${rows.length}</strong></div>
+     <div><small>Período consultado</small><strong class="tm-ph-period">${esc(period)}</strong></div>
+   </div>
+   ${shown.length?`
+   <div class="tm-ph-table-wrap">
+     <table class="tm-ph-table">
+       <thead><tr><th>Pago</th><th>Fecha / proveedor</th><th>Comprobante</th><th>OCs</th><th class="tm-ph-money">Total USD</th><th>Acción</th></tr></thead>
+       <tbody>${shown.map(r=>`
+         <tr>
+           <td class="tm-ph-number" title="${esc(r.p.number)}"><b>${esc(tmCompactNumber(r.p.number))}</b></td>
+           <td><b>${esc(r.name)}</b><small class="tm-ph-date">${esc(displayServiceDate(r.p.date))}</small></td>
+           <td class="tm-ph-reference">${esc(r.p.receipt||'—')}</td>
+           <td class="tm-ph-ocs" title="${esc(r.numbers.join(', '))}">${esc(r.numbers.slice(0,4).map(tmCompactNumber).join(', ')||'—')}${r.numbers.length>4?` <small>+${r.numbers.length-4} OC</small>`:''}</td>
+           <td class="tm-ph-money"><b>${money(r.p.total)}</b></td>
+           <td><button type="button" class="secondary tm-ph-view" title="Vista previa del pago" aria-label="Vista previa del pago ${esc(r.p.number)}" onclick="previewPayment('${esc(r.p.id)}')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg> <span>Ver</span></button></td>
+         </tr>`).join('')}</tbody>
+     </table>
+   </div>
+   <div class="tm-ph-pagination">
+     <small>Mostrando ${start+1}–${Math.min(start+TM_PAY_HISTORY_PAGE_SIZE,rows.length)} de ${rows.length} pagos · 50 por página</small>
+     <div><button type="button" class="secondary" ${page===1?'disabled':''} onclick="tmPayHistoryGo(${page-1})">Anterior</button>${buttons.join('')}<button type="button" class="secondary" ${page===pages?'disabled':''} onclick="tmPayHistoryGo(${page+1})">Siguiente</button></div>
+   </div>`:'<div class="empty">No hay pagos registrados con estos filtros.</div>'}
+ `;
+}
 
 let paymentTab='pending';
 function payTab(tab){
@@ -6358,122 +6485,7 @@ function renderPayments(){
  }
 
 
- /*
-  * ==========================================================
-  * HISTORIAL
-  *
-  * NO se modifica la estructura de los pagos.
-  * Se mantiene Vista previa.
-  * ==========================================================
-  */
-
- const hf=$('historySupplier')?.value||'';
-
- const hq=(
-   $('historySearch')?.value||''
- )
- .trim()
- .toLowerCase();
-
-
- const ps=db.payments
-   .filter(p=>
-
-     (!hf||p.supplierId===hf)
-
-     &&
-
-     (
-       !hq
-       ||
-       [
-         p.number,
-         p.receipt,
-         supplier(p.supplierId),
-
-         ...(p.orderIds||[])
-           .map(
-             i=>db.orders.find(
-               o=>o.id===i
-             )?.number||''
-           )
-
-       ]
-       .join(' ')
-       .toLowerCase()
-       .includes(hq)
-     )
-
-   )
-   .slice()
-   .reverse();
-
-
- $('paymentHistory').innerHTML=ps.length
-
-   ? `<table>
-
-       <tr>
-         <th>Pago</th>
-         <th>Proveedor</th>
-         <th>Fecha</th>
-         <th>Comprobante</th>
-         <th>Total</th>
-         <th>OCs</th>
-         <th>Acción</th>
-       </tr>
-
-       ${ps.map(p=>`
-
-         <tr>
-
-           <td>${p.number}</td>
-
-           <td>
-             ${esc(
-               supplier(p.supplierId)
-             )}
-           </td>
-
-           <td>
-             ${displayServiceDate(p.date)}
-           </td>
-
-           <td>
-             ${esc(p.receipt)}
-           </td>
-
-           <td>
-             ${payMoney(p.total,paymentCurrency(p))}
-           </td>
-
-           <td>
-             ${(p.orderIds||[])
-               .map(
-                 i=>db.orders.find(
-                   o=>o.id===i
-                 )?.number||''
-               )
-               .join(', ')}
-           </td>
-
-           <td>
-
-             <button
-               class="secondary"
-               onclick="previewPayment('${p.id}')">
-               Vista previa
-             </button>
-
-           </td>
-
-         </tr>
-
-       `).join('')}
-
-     </table>`
-
-   : '<div class="empty">No hay pagos registrados.</div>';
+ renderPayHistory();
 
 }
 
