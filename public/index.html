@@ -4690,17 +4690,14 @@ function orderForm(id=null){
                     Moneda
                   </label>
 
-                  <select id="ocCurrency">
+                  <select id="ocCurrency" ${o?.currency==='CRC'?'':'disabled'}>
 
                     <option
                       ${o?.currency!=='CRC'?'selected':''}>
                       USD
                     </option>
 
-                    <option
-                      ${o?.currency==='CRC'?'selected':''}>
-                      CRC
-                    </option>
+                    ${o?.currency==='CRC'?'<option selected>CRC</option>':''}
 
                   </select>
 
@@ -5377,7 +5374,7 @@ async function orderItemCostFromTour(el){
   }
 
   if(!serviceDate){
-
+    if(saleInput)saleInput.value='';
     costInput.value=
       Number(
         t?.cost||0
@@ -5394,6 +5391,7 @@ async function orderItemCostFromTour(el){
     return;
   }
 
+  costInput.value='';if(saleInput)saleInput.value='';row.dataset.ratePending=request;orderCalc();
   try{
 
     const response=
@@ -5473,6 +5471,7 @@ async function orderItemCostFromTour(el){
     }
   }
 
+  finally{if(row.dataset.ratePending===request)delete row.dataset.ratePending;}
   orderCalc();
 }
 
@@ -5492,9 +5491,7 @@ async function orderCostFromTour(){
     )
   ];
 
-  for(const select of selects){
-    await orderItemCostFromTour(select);
-  }
+  await Promise.all(selects.map(select=>orderItemCostFromTour(select)));
 
   orderCalc();
 }
@@ -5610,6 +5607,7 @@ function tmOCCustomerCopy(o){
  const matches=db.sales.filter(s=>s.id===o.saleId||s.orderId===o.id||(o.op&&s.op===o.op));
  if(matches.length>1||(o.saleId&&!matches.some(s=>s.id===o.saleId)))throw Error('Vínculo de factura inconsistente. Consulte a Contabilidad.');
  const sale=matches[0],quote=o.customerQuote;
+ if(sale&&o.op&&sale.op!==o.op)throw Error('Operación de factura inconsistente.');
  const match=lines=>lines.length===source.length&&source.every((x,i)=>x.tourId&&x.tourId===lines[i]?.tourId&&Number(x.quantity)===Number(lines[i]?.quantity));
  let lines,subtotal,tax,total,taxRate,discount=0;
  if(sale){
@@ -5618,7 +5616,7 @@ function tmOCCustomerCopy(o){
   subtotal=Number(sale.subtotal);tax=Number(sale.tax);total=Number(sale.total);taxRate=Number(sale.taxRate);discount=Number(sale.discountAmount||0);
  }else{
   if(!quote||!match(quote.lines||[]))throw Error('No hay precio de venta guardado. Edite la OC y registre el precio pactado antes de imprimir.');
-  lines=quote.lines;taxRate=quote.taxRate;subtotal=Math.round(lines.reduce((a,x)=>a+Number(x.quantity)*Number(x.unitPrice),0)*100)/100;tax=Math.round(subtotal*taxRate)/100;total=Math.round((subtotal+tax)*100)/100;
+  lines=quote.lines;taxRate=quote.taxRate;subtotal=Math.round(lines.reduce((a,x)=>a+Number(x.quantity)*Number(x.unitPrice),0)*100)/100;discount=Math.round(subtotal*Number(quote.discount||0))/100;tax=Math.round((subtotal-discount)*taxRate)/100;total=Math.round((subtotal-discount+tax)*100)/100;
  }
  if(![subtotal,tax,total,discount].every(Number.isFinite)||lines.some(x=>!Number.isFinite(Number(x.unitPrice))||Number(x.unitPrice)<=0))throw Error('Importes incompletos. Revise con Contabilidad.');
  return {...o,notes:'',unitCost:Number(lines[0].unitPrice),items:source.map((x,i)=>({...x,unitCost:Number(lines[i].unitPrice),subtotal:Math.round(Number(x.quantity)*Number(lines[i].unitPrice)*100)/100})),subtotal,tax,total,taxRate,customerDiscount:discount};
@@ -5670,7 +5668,7 @@ function orderData(){
   // ========================================================
 
   if(window.tmLegacyOrderEdit===true){
-
+    if(!$('ocLegacySale')?.value||!$('ocCost')?.value){alert('Complete venta y costo pactados.');return;}
     const t=
       db.tours.find(
         x=>x.id===$('ocTour').value
@@ -5729,7 +5727,7 @@ function orderData(){
   const items=[];
 
   for(const row of rows){
-
+    if(row.dataset.ratePending){alert('Espere a que termine la consulta de tarifas.');return;}
     const tourId=
       row.querySelector(
         '.oc-item-tour'
@@ -7841,7 +7839,7 @@ function saleForm(orderId){
             type="number"
             step=".01"
             min="0"
-            value="0"
+            value="${Number(o.customerQuote?.discount||0)}"
             ${o.customerQuote?'readonly':''}
             oninput="saleCalc()"
           >
