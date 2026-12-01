@@ -99,7 +99,7 @@ app.get('/api/auth/me', async (req, res) => {
 
 app.get('/api/auth/permissions', async (req, res) => {
   if (!req.session.user) return res.status(401).json({ error: 'No autenticado.' });
-  if (req.session.user.role === 'admin') return res.json({ permissions: TM_PERMISSIONS });
+  if (req.session.user.role === 'admin') return res.json({ permissions: [...TM_PERMISSIONS,...(await tmRateIsOwner(pool,req.session.user.id)?[TM_RATE_IMPORT_PERMISSION]:[])] });
   const r = await pool.query(
     'SELECT permission FROM user_permissions WHERE user_id=$1 AND allowed=true ORDER BY permission',
     [req.session.user.id]
@@ -2189,7 +2189,7 @@ const purchaseOrderItemsReady = (async () => {
 // Las OCs existentes conservan sus propios valores.
 // ============================================================
 
-(async () => {
+const tmTourRatesReady=(async () => {
   try {
 
     await pool.query(`
@@ -2232,6 +2232,7 @@ const purchaseOrderItemsReady = (async () => {
       'ERROR creando tarifas por vigencia:',
       e.message
     );
+    throw e;
   }
 })();
 
@@ -2283,99 +2284,8 @@ const purchaseOrderItemsReady = (async () => {
 // - No duplica tarifas si ya existen.
 // ============================================================
 
-(async () => {
-  try {
-
-    const result = await pool.query(`
-      INSERT INTO tour_rates (
-        id,
-        tour_id,
-        valid_from,
-        valid_to,
-        cost,
-        sale_price,
-        active
-      )
-      SELECT
-        gen_random_uuid(),
-        t.id,
-        DATE '2026-01-01',
-        DATE '2026-12-31',
-        COALESCE(t.cost, 0),
-        COALESCE(t.hotel_price, 0),
-        TRUE
-      FROM tours t
-      WHERE NOT EXISTS (
-        SELECT 1
-        FROM tour_rates tr
-        WHERE tr.tour_id = t.id
-      )
-      RETURNING id
-    `);
-
-    console.log(
-      'OK: tarifas base creadas:',
-      result.rowCount
-    );
-
-  } catch (e) {
-    console.error(
-      'ERROR cargando tarifas base:',
-      e.message
-    );
-  }
-})();
-
-
-
-// ============================================================
-// AJUSTE DE VIGENCIA INICIAL 2026
-// ============================================================
-// La tarifa base inicial fue creada con vigencia:
-// 01/01/2026 -> 31/12/2026.
-//
-// Para el inicio del sistema de vigencias, se ajusta únicamente
-// esa tarifa base a:
-// 01/01/2026 -> 15/12/2026.
-//
-// IMPORTANTE:
-// - No modifica costo.
-// - No modifica precio de venta.
-// - No modifica estado.
-// - No modifica tours.
-// - No modifica OCs.
-// - No modifica ventas.
-// - No modifica pagos.
-// - Es idempotente.
-// ============================================================
-
-(async () => {
-  try {
-
-    const result = await pool.query(`
-      UPDATE tour_rates
-      SET
-        valid_to = DATE '2026-12-15',
-        updated_at = NOW()
-      WHERE
-        valid_from = DATE '2026-01-01'
-        AND valid_to = DATE '2026-12-31'
-    `);
-
-    console.log(
-      'OK: vigencias 2026 ajustadas a 15/12/2026:',
-      result.rowCount
-    );
-
-  } catch (e) {
-
-    console.error(
-      'ERROR ajustando vigencias 2026:',
-      e.message
-    );
-
-  }
-})();
+// Carga y ajuste históricos ya aplicados. No repetir en cada despliegue.
+// Las nuevas altas crean explícitamente sus tarifas; los tours sin tarifa quedan visibles para revisión.
 
 // ============================================================
 // API — TARIFAS POR VIGENCIA
@@ -2425,312 +2335,166 @@ app.get('/api/tour-rates/:tourId', async (req,res) => {
 });
 
 
-app.post('/api/tour-rates', async (req,res) => {
-  if (!req.session.user)
-    return res.status(401).json({error:'No autenticado.'});
 
-  const {
-    tourId,
-    validFrom,
-    validTo,
-    cost,
-    salePrice,
-    active=true
-  } = req.body || {};
-
-  if (!tourId || !validFrom || !validTo)
-    return res.status(400).json({
-      error:'Tour, fecha inicial y fecha final son obligatorios.'
-    });
-
-  const costNumber=Number(cost);
-  const saleNumber=Number(salePrice);
-
-  if (!Number.isFinite(costNumber) || costNumber<0)
-    return res.status(400).json({
-      error:'El costo debe ser un número mayor o igual a cero.'
-    });
-
-  if (!Number.isFinite(saleNumber) || saleNumber<0)
-    return res.status(400).json({
-      error:'El precio de venta debe ser un número mayor o igual a cero.'
-    });
-
-  if (validTo < validFrom)
-    return res.status(400).json({
-      error:'La fecha final no puede ser anterior a la fecha inicial.'
-    });
-
-  try {
-
-    const overlap = await pool.query(`
-      SELECT id
-      FROM tour_rates
-      WHERE tour_id=$1
-        AND active=TRUE
-        AND $2::date <= valid_to
-        AND $3::date >= valid_from
-      LIMIT 1
-    `,[tourId,validFrom,validTo]);
-
-    if (overlap.rows.length)
-      return res.status(409).json({
-        error:'Las fechas se superponen con otra tarifa activa de este tour.'
-      });
-
-    const r = await pool.query(`
-      INSERT INTO tour_rates(
-        id,
-        tour_id,
-        valid_from,
-        valid_to,
-        cost,
-        sale_price,
-        active
-      )
-      VALUES(
-        gen_random_uuid(),
-        $1,
-        $2,
-        $3,
-        $4,
-        $5,
-        $6
-      )
-      RETURNING
-        id,
-        tour_id,
-        valid_from,
-        valid_to,
-        cost,
-        sale_price,
-        active,
-        created_at,
-        updated_at
-    `,[
-      tourId,
-      validFrom,
-      validTo,
-      costNumber,
-      saleNumber,
-      active !== false
-    ]);
-
-    const x=r.rows[0];
-
-    res.json({
-      rate:{
-        id:x.id,
-        tourId:x.tour_id,
-        validFrom:x.valid_from,
-        validTo:x.valid_to,
-        cost:Number(x.cost||0),
-        salePrice:Number(x.sale_price||0),
-        active:x.active,
-        createdAt:x.created_at,
-        updatedAt:x.updated_at
-      }
-    });
-
-  } catch(e) {
-    console.error('Error creando tarifa:',e);
-    res.status(500).json({
-      error:'No fue posible crear la tarifa.'
-    });
-  }
-});
-
-
-app.put('/api/tour-rates/:id', async (req,res) => {
-  if (!req.session.user)
-    return res.status(401).json({error:'No autenticado.'});
-
-  const {
-    validFrom,
-    validTo,
-    cost,
-    salePrice,
-    active
-  } = req.body || {};
-
-  if (!validFrom || !validTo)
-    return res.status(400).json({
-      error:'Fecha inicial y fecha final son obligatorias.'
-    });
-
-  const costNumber=Number(cost);
-  const saleNumber=Number(salePrice);
-
-  if (!Number.isFinite(costNumber) || costNumber<0)
-    return res.status(400).json({
-      error:'El costo debe ser un número mayor o igual a cero.'
-    });
-
-  if (!Number.isFinite(saleNumber) || saleNumber<0)
-    return res.status(400).json({
-      error:'El precio de venta debe ser un número mayor o igual a cero.'
-    });
-
-  if (validTo < validFrom)
-    return res.status(400).json({
-      error:'La fecha final no puede ser anterior a la fecha inicial.'
-    });
-
-  try {
-
-    const current = await pool.query(`
-      SELECT id,tour_id,active
-      FROM tour_rates
-      WHERE id=$1
-    `,[req.params.id]);
-
-    if (!current.rows.length)
-      return res.status(404).json({
-        error:'Tarifa no encontrada.'
-      });
-
-    const tourId=current.rows[0].tour_id;
-    const isActive=active !== false;
-
-    if (isActive) {
-
-      const overlap = await pool.query(`
-        SELECT id
-        FROM tour_rates
-        WHERE tour_id=$1
-          AND id<>$2
-          AND active=TRUE
-          AND $3::date <= valid_to
-          AND $4::date >= valid_from
-        LIMIT 1
-      `,[
-        tourId,
-        req.params.id,
-        validFrom,
-        validTo
-      ]);
-
-      if (overlap.rows.length)
-        return res.status(409).json({
-          error:'Las fechas se superponen con otra tarifa activa de este tour.'
-        });
+const tmRateCrypto=require('crypto');
+const TM_RATE_IMPORT_PERMISSION='tours.import_excel';
+function tmRateError(message,httpStatus=400){const e=new Error(message);e.httpStatus=httpStatus;return e;}
+function tmRateName(v){return String(v||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('es');}
+function tmRateDate(v){return v instanceof Date?v.toISOString().slice(0,10):String(v||'').slice(0,10);}
+function tmRateValidDate(v){return typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&v>='1900-01-01'&&v<='9999-12-31'&&Number.isFinite(Date.parse(v))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;}
+function tmRatePrice(v){if(v===null||v===undefined||v===''||typeof v==='boolean'||!['number','string'].includes(typeof v))throw tmRateError('Importe obligatorio.');if(typeof v==='string'&&!/^\d+(\.\d{1,2})?$/.test(v.trim()))throw tmRateError('Importe inválido: use números USD con hasta dos decimales.');const n=Number(v);if(!Number.isFinite(n)||n<0||n>9999999999||Math.abs(n*100-Math.round(n*100))>1e-5)throw tmRateError('Importe inválido: use números USD con hasta dos decimales.');return Math.round(n*100)/100;}
+function tmRateToday(){const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Costa_Rica',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());return ['year','month','day'].map(k=>p.find(x=>x.type===k).value).join('-');}
+function tmRateRange(a,b){return a.validFrom<=b.validTo&&a.validTo>=b.validFrom;}
+async function tmRatePrepareImport(){
+ await pool.query("CREATE TABLE IF NOT EXISTS tour_import_owner(singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK(singleton),user_id UUID NOT NULL)");
+ await pool.query("CREATE TABLE IF NOT EXISTS tour_import_audit(id BIGSERIAL PRIMARY KEY,actor_id UUID NOT NULL,file_name TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),summary JSONB NOT NULL,changes JSONB NOT NULL)");
+ const old=await pool.query("SELECT user_id FROM tour_import_owner WHERE singleton=TRUE");
+ if(!old.rows.length){
+  const r=await pool.query("SELECT id,name FROM users WHERE active=TRUE AND role='admin'");
+  const matching=r.rows.filter(x=>String(x.name||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase()==='fabian');
+  if(matching.length===1){await pool.query("INSERT INTO tour_import_owner(singleton,user_id) VALUES(TRUE,$1) ON CONFLICT(singleton) DO NOTHING",[matching[0].id]);console.log('Importación de tarifas: propietario exclusivo configurado.');}
+  else console.warn('Importación de tarifas deshabilitada: no se identificó una única cuenta administradora Fabian.');
+ }
+}
+async function tmRateIsOwner(client,id){
+ if(!id)return false;
+ const r=await client.query("SELECT 1 FROM tour_import_owner o JOIN users u ON u.id=o.user_id WHERE o.singleton=TRUE AND o.user_id=$1 AND u.active=TRUE AND u.role='admin'",[id]);
+ return r.rows.length===1;
+}
+async function tmRateRequireOwner(c,req){if(!await tmRateIsOwner(c,req.session.user?.id))throw tmRateError('La carga masiva está reservada al propietario autorizado.',403);}
+async function tmRateTxn(req,res,work,owner=false){
+ if(!req.session.user)return res.status(401).json({error:'No autenticado.'});
+ let c;try{c=await pool.connect();await c.query('BEGIN');
+ if(owner)await tmRateRequireOwner(c,req);
+ await c.query('LOCK TABLE tours, tour_rates IN SHARE ROW EXCLUSIVE MODE');
+ const data=await work(c);await c.query('COMMIT');res.json(data);
+ }catch(e){if(c)await c.query('ROLLBACK').catch(()=>{});if(!e.httpStatus)console.error('Tours y tarifas:',e.message);res.status(e.httpStatus||500).json({error:e.httpStatus?e.message:'No se pudo completar la operación. No se guardaron cambios.'});}finally{if(c)c.release();}
+}
+async function tmRateCatalog(c){
+ const t=(await c.query("SELECT id,name,currency,hotel_price,cost,active FROM tours ORDER BY id")).rows.map(x=>({...x,hotel_price:Number(x.hotel_price||0),cost:Number(x.cost||0)}));
+ const r=(await c.query("SELECT id,tour_id,valid_from,valid_to,cost,sale_price,active FROM tour_rates ORDER BY tour_id,valid_from,valid_to,id")).rows.map(x=>({id:x.id,tourId:x.tour_id,validFrom:tmRateDate(x.valid_from),validTo:tmRateDate(x.valid_to),cost:Number(x.cost),salePrice:Number(x.sale_price),active:x.active}));
+ return {tours:t,rates:r};
+}
+function tmRateSimilar(a,b){
+ const clean=x=>tmRateName(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
+ a=clean(a);b=clean(b);if(!a||!b)return false;if(a===b)return true;
+ if(Math.min(a.length,b.length)<5||Math.abs(a.length-b.length)>2)return false;
+ let prev=Array.from({length:b.length+1},(_,i)=>i);
+ for(let i=1;i<=a.length;i++){const next=[i];for(let j=1;j<=b.length;j++)next[j]=Math.min(prev[j]+1,next[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));if(Math.min(...next)>2)return false;prev=next;}
+ return prev[b.length]<=Math.min(2,Math.floor(Math.max(a.length,b.length)*.12));
+}
+function tmRatePlan(rows,catalog,today){
+ if(!Array.isArray(rows)||!rows.length||rows.length>1000)throw tmRateError('El archivo debe contener de 1 a 1000 filas de tarifas.');
+ const tours=catalog.tours.map(x=>({...x})),rates=catalog.rates.map(x=>({...x})),out=[],seen=new Map();
+ const byId=new Map(tours.map(t=>[t.id,t]));
+ const findName=n=>tours.filter(t=>tmRateName(t.name)===tmRateName(n));
+ for(let i=0;i<rows.length;i++){
+  const r=rows[i]||{},line=Number.isInteger(r.line)&&r.line>=2&&r.line<=1001?r.line:i+2,entry={line,name:String(r.name||'').trim(),action:'error'};
+  try{
+   const code=String(r.code||'').trim(),name=entry.name,validFrom=r.validFrom,validTo=r.validTo,cost=tmRatePrice(r.cost),salePrice=tmRatePrice(r.salePrice);
+   if(!name||name.length>400||/[\x00-\x1f]/.test(name))throw tmRateError('Nombre de tour obligatorio (máximo 400 caracteres).');
+   if(!tmRateValidDate(validFrom)||!tmRateValidDate(validTo)||validTo<validFrom)throw tmRateError('Vigencia inválida. Revise las fechas.');
+   let t=code?byId.get(code):null;
+   if(code&&!t)throw tmRateError('Código no reconocido. Descargue nuevamente el catálogo.');
+   const matches=findName(name);
+   if(t&&tmRateName(t.name)!==tmRateName(name))throw tmRateError('El nombre no coincide con el código. Cambie el nombre desde Editar tour, no desde la importación.');
+   if(!t&&matches.length>1)throw tmRateError('Existen varios tours con ese nombre. Indique el código del tour correcto.');
+   if(!t&&matches.length===1)t=matches[0];
+   if(t&&(t.active===false||(t.currency&&t.currency!=='USD')))throw tmRateError('Tour inactivo o con moneda distinta de USD. Revise manualmente.');
+   const fresh=!t;
+   const key=t?t.id:'new:'+tmRateName(name);
+   const period=key+'|'+validFrom+'|'+validTo;
+   const data={tourId:key,validFrom,validTo,cost,salePrice,active:true};
+   Object.assign(entry,{name:t?.name||name,...data});
+   if(seen.has(period)){
+    const prior=seen.get(period);
+    if(prior.cost!==cost||prior.salePrice!==salePrice)throw tmRateError('El archivo contiene precios distintos para la misma vigencia.');
+    entry.action='skip';entry.message='Fila idéntica repetida en el archivo.';out.push(entry);continue;
+   }
+   const all=rates.filter(x=>x.tourId===key),exact=all.filter(x=>x.validFrom===validFrom&&x.validTo===validTo);
+   if(exact.length>1)throw tmRateError('Hay varias tarifas con esta vigencia. Revise manualmente.');
+   const old=exact[0];
+   if(old&&!old.active)throw tmRateError('Existe una tarifa inactiva con esta vigencia. Revise manualmente.');
+   if(old&&old.cost===cost&&old.salePrice===salePrice){entry.action='skip';entry.before=old;entry.message='Sin cambios.';}
+   else{
+    if(validTo<today)throw tmRateError('No se crean ni modifican vigencias ya vencidas.');
+    if(all.some(x=>x.active&&x.id!==old?.id&&tmRateRange(x,data)))throw tmRateError('Se superpone con otra tarifa activa. Ajuste las vigencias manualmente antes de importar.');
+    if(fresh){
+     const similar=tours.filter(x=>tmRateSimilar(x.name,name)).slice(0,5).map(x=>x.name);
+     if(similar.length){entry.warning='Nombre similar a: '+similar.join('; ')+'. Confirme que se trata de un tour distinto.';}
+     t={id:key,name,currency:'USD',active:true,hotel_price:salePrice,cost};
+     tours.push(t);byId.set(key,t);
     }
-
-    const r=await pool.query(`
-      UPDATE tour_rates
-      SET
-        valid_from=$1,
-        valid_to=$2,
-        cost=$3,
-        sale_price=$4,
-        active=$5,
-        updated_at=NOW()
-      WHERE id=$6
-      RETURNING
-        id,
-        tour_id,
-        valid_from,
-        valid_to,
-        cost,
-        sale_price,
-        active,
-        created_at,
-        updated_at
-    `,[
-      validFrom,
-      validTo,
-      costNumber,
-      saleNumber,
-      isActive,
-      req.params.id
-    ]);
-
-    const x=r.rows[0];
-
-    res.json({
-      rate:{
-        id:x.id,
-        tourId:x.tour_id,
-        validFrom:x.valid_from,
-        validTo:x.valid_to,
-        cost:Number(x.cost||0),
-        salePrice:Number(x.sale_price||0),
-        active:x.active,
-        createdAt:x.created_at,
-        updatedAt:x.updated_at
-      }
-    });
-
-  } catch(e) {
-    console.error('Error actualizando tarifa:',e);
-    res.status(500).json({
-      error:'No fue posible actualizar la tarifa.'
-    });
-  }
-});
-
-
-app.patch('/api/tour-rates/:id/status', async (req,res) => {
-  if (!req.session.user)
-    return res.status(401).json({error:'No autenticado.'});
-
-  const active=req.body?.active;
-
-  if (typeof active!=='boolean')
-    return res.status(400).json({
-      error:'El estado debe ser verdadero o falso.'
-    });
-
-  try {
-
-    const r=await pool.query(`
-      UPDATE tour_rates
-      SET
-        active=$1,
-        updated_at=NOW()
-      WHERE id=$2
-      RETURNING
-        id,
-        tour_id,
-        valid_from,
-        valid_to,
-        cost,
-        sale_price,
-        active,
-        created_at,
-        updated_at
-    `,[active,req.params.id]);
-
-    if (!r.rows.length)
-      return res.status(404).json({
-        error:'Tarifa no encontrada.'
-      });
-
-    const x=r.rows[0];
-
-    res.json({
-      rate:{
-        id:x.id,
-        tourId:x.tour_id,
-        validFrom:x.valid_from,
-        validTo:x.valid_to,
-        cost:Number(x.cost||0),
-        salePrice:Number(x.sale_price||0),
-        active:x.active,
-        createdAt:x.created_at,
-        updatedAt:x.updated_at
-      }
-    });
-
-  } catch(e) {
-    console.error('Error cambiando estado de tarifa:',e);
-    res.status(500).json({
-      error:'No fue posible cambiar el estado de la tarifa.'
-    });
-  }
-});
-
-
+    entry.action=fresh?'create_tour':old?'update_rate':'create_rate';
+    if(old){entry.before={...old};Object.assign(old,data);}
+    else rates.push({...data,id:'planned:'+line});
+    entry.message=old?'Actualizar precios de la misma vigencia; no cambia sus fechas.':fresh?'Crear tour y tarifa.':'Crear tarifa sin modificar las anteriores.';
+   }
+   seen.set(period,{cost,salePrice});
+  }catch(e){entry.action='error';entry.message=e.message;}
+  out.push(entry);
+ }
+ const counts={create_tour:0,create_rate:0,update_rate:0,skip:0,error:0,warnings:0};
+ for(const x of out){counts[x.action]++;if(x.warning)counts.warnings++;}
+ const version=tmRateCrypto.createHash('sha256').update(JSON.stringify({catalog,rows,today,plan:out})).digest('hex');
+ return {rows:out,counts,version};
+}
+app.get('/api/tours-import/catalog', (req,res)=>tmRateTxn(req,res,async c=>({...(await tmRateCatalog(c)),today:tmRateToday()}),true));
+app.get('/api/tours-import/history',(req,res)=>tmRateTxn(req,res,async c=>({history:(await c.query("SELECT a.id,a.file_name,a.created_at,a.summary,COALESCE(u.name,'Usuario anterior') AS actor FROM tour_import_audit a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 50")).rows}),true));
+app.post('/api/tours-import/preview',(req,res)=>tmRateTxn(req,res,async c=>tmRatePlan(req.body?.rows,await tmRateCatalog(c),tmRateToday()),true));
+app.post('/api/tours-import/apply',(req,res)=>tmRateTxn(req,res,async c=>{
+ const d=req.body||{},file=String(d.fileName||'').trim();
+ if(!file||file.length>250||d.confirmed!==true)throw tmRateError('Confirme el archivo y la importación.');
+ const plan=tmRatePlan(d.rows,await tmRateCatalog(c),tmRateToday());
+ if(plan.version!==d.version)throw tmRateError('El catálogo cambió desde la vista previa. Vuelva a analizar el archivo.',409);
+ if(plan.counts.error)throw tmRateError('Corrija todas las filas con errores antes de importar.');
+ if(plan.counts.warnings&&d.confirmSimilar!==true)throw tmRateError('Confirme expresamente los nombres similares.');
+ const ids=new Map(),changes=[];
+ for(const r of plan.rows){
+  if(r.action==='skip')continue;
+  let id=ids.get(r.tourId)||r.tourId;
+  if(r.action==='create_tour'){id=tmRateCrypto.randomUUID();ids.set(r.tourId,id);await c.query("INSERT INTO tours(id,name,hotel_price,cost,currency,active) VALUES($1,$2,$3,$4,'USD',TRUE)",[id,r.name,r.salePrice,r.cost]);}
+  let rateId;
+  if(r.action==='update_rate'){rateId=r.before.id;await c.query("UPDATE tour_rates SET cost=$1,sale_price=$2,updated_at=NOW() WHERE id=$3",[r.cost,r.salePrice,rateId]);}
+  else{rateId=tmRateCrypto.randomUUID();await c.query("INSERT INTO tour_rates(id,tour_id,valid_from,valid_to,cost,sale_price,active) VALUES($1,$2,$3,$4,$5,$6,TRUE)",[rateId,id,r.validFrom,r.validTo,r.cost,r.salePrice]);}
+  changes.push({...r,tourId:id,rateId});
+ }
+ if(changes.length)await c.query("INSERT INTO tour_import_audit(actor_id,file_name,summary,changes) VALUES($1,$2,$3::jsonb,$4::jsonb)",[req.session.user.id,file,JSON.stringify(plan.counts),JSON.stringify(changes)]);
+ return {ok:true,counts:plan.counts,changed:changes.length};
+},true));
+// Las modificaciones manuales también se serializan con la carga masiva.
+function tmRateInput(d){const v={validFrom:d.validFrom,validTo:d.validTo,cost:tmRatePrice(d.cost),salePrice:tmRatePrice(d.salePrice),active:d.active!==false};if(!tmRateValidDate(v.validFrom)||!tmRateValidDate(v.validTo)||v.validFrom>v.validTo)throw tmRateError('Vigencia inválida.');return v;}
+function tmRateDto(x){return {id:x.id,tourId:x.tour_id,validFrom:tmRateDate(x.valid_from),validTo:tmRateDate(x.valid_to),cost:Number(x.cost),salePrice:Number(x.sale_price),active:x.active,createdAt:x.created_at,updatedAt:x.updated_at};}
+async function tmRateNoOverlap(c,tourId,v,exclude=null){if(!v.active)return;const r=await c.query("SELECT id FROM tour_rates WHERE tour_id=$1 AND active=TRUE AND ($4::uuid IS NULL OR id<>$4) AND $2::date<=valid_to AND $3::date>=valid_from LIMIT 1",[tourId,v.validFrom,v.validTo,exclude]);if(r.rows.length)throw tmRateError('Las fechas se superponen con otra tarifa activa de este tour.',409);}
+async function tmRateManualPermission(c,req,p){if(!await tmCorrectionAccess(c,req.session.user.id,p))throw tmRateError('No tiene permiso para modificar tours y tarifas.',403);}
+app.post('/api/tour-rates',(req,res)=>tmRateTxn(req,res,async c=>{
+ await tmRateManualPermission(c,req,'tours.edit');const d=req.body||{},v=tmRateInput(d);if(!d.tourId)throw tmRateError('Seleccione el tour.');
+ await tmRateNoOverlap(c,d.tourId,v);
+ const r=await c.query("INSERT INTO tour_rates(id,tour_id,valid_from,valid_to,cost,sale_price,active) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",[tmRateCrypto.randomUUID(),d.tourId,v.validFrom,v.validTo,v.cost,v.salePrice,v.active]);return {rate:tmRateDto(r.rows[0])};
+}));
+app.put('/api/tour-rates/:id',(req,res)=>tmRateTxn(req,res,async c=>{
+ await tmRateManualPermission(c,req,'tours.edit');const v=tmRateInput(req.body||{}),id=req.params.id;
+ const old=(await c.query("SELECT * FROM tour_rates WHERE id=$1",[id])).rows[0];if(!old)throw tmRateError('Tarifa no encontrada.',404);
+ await tmRateNoOverlap(c,old.tour_id,v,id);
+ const r=await c.query("UPDATE tour_rates SET valid_from=$1,valid_to=$2,cost=$3,sale_price=$4,active=$5,updated_at=NOW() WHERE id=$6 RETURNING *",[v.validFrom,v.validTo,v.cost,v.salePrice,v.active,id]);return {rate:tmRateDto(r.rows[0])};
+}));
+app.patch('/api/tour-rates/:id/status',(req,res)=>tmRateTxn(req,res,async c=>{
+ await tmRateManualPermission(c,req,'tours.edit');const active=req.body?.active,id=req.params.id;if(typeof active!=='boolean')throw tmRateError('Estado inválido.');
+ const old=(await c.query("SELECT * FROM tour_rates WHERE id=$1",[id])).rows[0];if(!old)throw tmRateError('Tarifa no encontrada.',404);
+ await tmRateNoOverlap(c,old.tour_id,{...tmRateDto(old),active},id);
+ const r=await c.query("UPDATE tour_rates SET active=$1,updated_at=NOW() WHERE id=$2 RETURNING *",[active,id]);return {rate:tmRateDto(r.rows[0])};
+}));
+app.post('/api/tours/manual',(req,res)=>tmRateTxn(req,res,async c=>{
+ const d=req.body||{},id=d.id||null,name=String(d.name||'').trim();await tmRateManualPermission(c,req,id?'tours.edit':'tours.create');
+ if(!name||name.length>400)throw tmRateError('Ingrese un nombre válido.');
+ const all=(await c.query("SELECT id,name FROM tours")).rows;
+ if(all.some(x=>x.id!==id&&tmRateName(x.name)===tmRateName(name)))throw tmRateError('Ya existe un tour con ese nombre.',409);
+ if(id){const r=await c.query("UPDATE tours SET name=$1 WHERE id=$2 RETURNING id",[name,id]);if(!r.rows.length)throw tmRateError('Tour no encontrado.',404);return {ok:true,id};}
+ const cost=tmRatePrice(d.cost),price=tmRatePrice(d.salePrice),newId=tmRateCrypto.randomUUID();
+ await c.query("INSERT INTO tours(id,name,hotel_price,cost,currency,active) VALUES($1,$2,$3,$4,'USD',TRUE)",[newId,name,price,cost]);
+ await c.query("INSERT INTO tour_rates(id,tour_id,valid_from,valid_to,cost,sale_price,active) VALUES($1,$2,'2026-01-01','2026-12-15',$3,$4,TRUE)",[tmRateCrypto.randomUUID(),newId,cost,price]);
+ return {ok:true,id:newId};
+}));
 
 // ============================================================
 // MEDIO DE PAGO EN FACTURAS
@@ -2948,7 +2712,7 @@ async function getState(client) {
         FROM tour_rates tr
         WHERE tr.tour_id = t.id
           AND tr.active = TRUE
-          AND CURRENT_DATE BETWEEN tr.valid_from AND tr.valid_to
+          AND (NOW() AT TIME ZONE 'America/Costa_Rica')::date BETWEEN tr.valid_from AND tr.valid_to
         ORDER BY tr.valid_from DESC
         LIMIT 1
       ) rate ON TRUE
@@ -3127,15 +2891,7 @@ async function replaceState(client, db, actorId) {
       `,[x.id,x.name,x.email||null,x.phone||null,Number(x.commissionRate||0)]);
     }
 
-    for (const x of (db.tours || [])) {
-      await client.query(`
-        INSERT INTO tours(id,name,hotel_price,cost,currency,active)
-        VALUES($1,$2,$3,$4,$5,TRUE)
-        ON CONFLICT(id) DO UPDATE SET
-          name=EXCLUDED.name,
-          currency=EXCLUDED.currency
-      `,[x.id,x.name,Number(x.hotel||0),Number(x.cost||0),x.currency||'USD']);
-    }
+    // Tours y tarifas se modifican únicamente por sus rutas individuales y de importación.
 
     // ========================================================
     // PROTECCION DE FACTURACION DE OCs CANCELADAS
@@ -3681,6 +3437,8 @@ async function startServer() {
     await otherSalesReady;
     await salesControlReady;
     await tmCorrectionPrepareAudit();
+    await tmTourRatesReady;
+    await tmRatePrepareImport();
     await reconcileSaleLinks();
 
     app.listen(port, () => {
