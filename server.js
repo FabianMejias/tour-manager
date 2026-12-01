@@ -687,12 +687,30 @@ async function tmCorrectionReadOrder(client,id){
  if(!r.rows.length)throw tmCorrectionError('OC no encontrada.',404);
  return r.rows[0];
 }
-async function tmCorrectionLogistics(client,o,d,actor){
+async function tmCorrectionLogistics(client,o,d,actor,linkedSale){
  if(!d.updatedAt||new Date(d.updatedAt).getTime()!==new Date(o.updated_at).getTime())throw tmCorrectionError('La OC cambió. Actualice la pantalla.');
  const time=String(d.time||'').trim();
  if(time&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))throw tmCorrectionError('Hora inválida.',400);
  if([d.place,d.dropOff,d.notes].some(v=>String(v||'').length>4000))throw tmCorrectionError('Texto demasiado extenso.',400);
- return (await client.query("UPDATE purchase_orders SET service_time=$1,pickup_place=$2,drop_off=$3,notes=$4,updated_at=NOW(),updated_by_user_id=$5 WHERE id=$6 RETURNING *",[time||null,d.place||null,d.dropOff||null,d.notes||null,actor,o.id])).rows[0];
+ const originalDate=tmCorrectionDate(o.service_date);
+ const serviceDate=d.serviceDate===undefined?originalDate:d.serviceDate;
+ if(typeof serviceDate!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(serviceDate)||!Number.isFinite(Date.parse(serviceDate))||new Date(serviceDate+'T00:00:00Z').toISOString().slice(0,10)!==serviceDate||serviceDate.slice(0,4)==='0000')throw tmCorrectionError('Fecha del servicio inválida.',400);
+ const changed=serviceDate!==originalDate;
+ let before=null,updatedSale=null;
+ if(changed){
+  if(!linkedSale)throw tmCorrectionError('Utilice Editar OC para cambiar la fecha de una orden sin factura.');
+  if(d.dateChangeConfirmed!==true)throw tmCorrectionError('Confirme el cambio de fecha de la OC y la venta vinculada.',400);
+  if(tmCorrectionDate(linkedSale.service_date)!==originalDate)throw tmCorrectionError('Las fechas originales de OC y factura no coinciden. Utilice la corrección coordinada autorizada.');
+  before=await tmCorrectionSnapshot(client,o,linkedSale);
+ }
+ const updated=(await client.query("UPDATE purchase_orders SET service_time=$1,pickup_place=$2,drop_off=$3,notes=$4,updated_at=NOW(),updated_by_user_id=$5,service_date=$7 WHERE id=$6 RETURNING *",[time||null,d.place||null,d.dropOff||null,d.notes||null,actor,o.id,serviceDate])).rows[0];
+ if(changed){
+  updatedSale=(await client.query("UPDATE sales SET service_date=$1 WHERE id=$2 RETURNING *",[serviceDate,linkedSale.id])).rows[0];
+  if(!updatedSale)throw tmCorrectionError('No se pudo actualizar la venta vinculada.');
+  const after=await tmCorrectionSnapshot(client,updated,updatedSale);
+  await client.query("INSERT INTO invoiced_order_corrections(order_id,sale_id,changed_by,reason,before_state,after_state) VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)",[o.id,linkedSale.id,actor,'Reprogramación logística: '+originalDate+' → '+serviceDate,JSON.stringify(before),JSON.stringify(after)]);
+ }
+ return {order:updated,sale:updatedSale};
 }
 async function tmCorrectionPrepareAudit(){
  await pool.query("CREATE TABLE IF NOT EXISTS invoiced_order_corrections(id BIGSERIAL PRIMARY KEY,order_id UUID NOT NULL,sale_id UUID NOT NULL,changed_by UUID NOT NULL,changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),reason TEXT NOT NULL,before_state JSONB NOT NULL,after_state JSONB NOT NULL)");
@@ -825,8 +843,8 @@ app.put('/api/purchase-orders/:id', async (req, res) => {
       return res.status(409).json({error:'OC facturada: utilice la corrección coordinada autorizada o edite únicamente logística.'});
     }
     if(d.logisticsOnly===true){
-      const updated=await tmCorrectionLogistics(client,currentOrder,d,req.session.user.id);
-      await client.query('COMMIT');return res.json({order:updated});
+      const updated=await tmCorrectionLogistics(client,currentOrder,d,req.session.user.id,linkedSale);
+      await client.query('COMMIT');return res.json(updated);
     }
 
     // ============================================================

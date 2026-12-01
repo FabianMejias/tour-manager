@@ -3241,15 +3241,20 @@ function timeTo24(){
 function tmOrderHasInvoice(o){return !!(o&&(o.saleId||db.sales.some(s=>s.orderId===o.id||(o.op&&s.op===o.op))));}
 function tmCorrectionLogisticsForm(o){
  if(!tmCan('purchase_orders.edit'))return alert('No tiene permiso para editar logística.');
- modal('Editar logística · OC '+esc(tmCompactNumber(o.number)), '<div class="tm-corr"><p>Esta OC está facturada. Los servicios, cantidades, cliente, proveedor, fecha y montos están protegidos.</p><div class="tm-corr-grid"><label>Hora del servicio<input id="tmCorrTime" type="time" value="'+esc(String(o.time||'').slice(0,5))+'"></label><label>Pickup<input id="tmCorrPlace" value="'+esc(o.place||'')+'"></label><label>Drop Off<input id="tmCorrDrop" value="'+esc(o.dropOff||'')+'"></label></div><label>Observaciones<textarea id="tmCorrNotes" rows="3">'+esc(o.notes||'')+'</textarea></label><div class="actions"><button class="secondary" onclick="closeModal()">Cancelar</button><button class="primary" onclick="tmCorrectionSaveLogistics(\''+esc(o.id)+'\',this)">Guardar logística</button></div></div>');
+ modal('Editar logística · OC '+esc(tmCompactNumber(o.number)), '<div class="tm-corr"><p>Esta OC está facturada. Los servicios, cantidades, cliente, proveedor y montos están protegidos. Si cambia la fecha, se actualizará también la venta vinculada sin recalcular tarifas.</p><div class="tm-corr-grid"><label>Fecha del servicio<input id="tmCorrDate" type="date" required value="'+esc(dateOnly(o.serviceDate))+'"></label><label>Hora del servicio<input id="tmCorrTime" type="time" value="'+esc(String(o.time||'').slice(0,5))+'"></label><label>Pickup<input id="tmCorrPlace" value="'+esc(o.place||'')+'"></label><label>Drop Off<input id="tmCorrDrop" value="'+esc(o.dropOff||'')+'"></label></div><label>Observaciones<textarea id="tmCorrNotes" rows="3">'+esc(o.notes||'')+'</textarea></label><div class="actions"><button class="secondary" onclick="closeModal()">Cancelar</button><button class="primary" onclick="tmCorrectionSaveLogistics(\''+esc(o.id)+'\',this)">Guardar logística</button></div></div>');
 }
 async function tmCorrectionSaveLogistics(id,btn){
  const o=db.orders.find(x=>x.id===id);if(!o||btn.disabled)return;
+ const serviceDate=$('tmCorrDate').value;
+ if(!serviceDate)return alert('Seleccione la fecha del servicio.');
+ const changed=serviceDate!==dateOnly(o.serviceDate);
+ if(changed&&!confirm('¿Cambiar la fecha del servicio de '+displayServiceDate(o.serviceDate)+' a '+displayServiceDate(serviceDate)+'? Se actualizará la OC y la venta vinculada sin modificar tarifas, importes ni pagos. Si existe un documento en GTI, revise si requiere corrección.'))return;
  btn.disabled=true;
  try{
-  const r=await fetch('/api/purchase-orders/'+encodeURIComponent(id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({logisticsOnly:true,updatedAt:o.updatedAt,time:$('tmCorrTime').value,place:$('tmCorrPlace').value,dropOff:$('tmCorrDrop').value,notes:$('tmCorrNotes').value})});
+  const r=await fetch('/api/purchase-orders/'+encodeURIComponent(id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({logisticsOnly:true,updatedAt:o.updatedAt,serviceDate,dateChangeConfirmed:changed,time:$('tmCorrTime').value,place:$('tmCorrPlace').value,dropOff:$('tmCorrDrop').value,notes:$('tmCorrNotes').value})});
   const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'No se pudo guardar la logística.');
-  const x=data.order;Object.assign(o,{time:x.service_time||'',place:x.pickup_place||'',dropOff:x.drop_off||'',notes:x.notes||'',updatedAt:x.updated_at});
+  const x=data.order;Object.assign(o,{serviceDate:dateOnly(x.service_date),time:x.service_time||'',place:x.pickup_place||'',dropOff:x.drop_off||'',notes:x.notes||'',updatedAt:x.updated_at});
+  if(data.sale){const linked=db.sales.find(s=>s.id===data.sale.id);if(linked)linked.serviceDate=dateOnly(data.sale.service_date);}
   closeModal();try{db=await loadDB();}catch(e){alert('Logística guardada. Actualice la página para ver la información actualizada.');}render();
  }catch(e){alert(e.message);}finally{btn.disabled=false;}
 }
@@ -5586,7 +5591,7 @@ function tmOCCustomerCopy(o){
   lines=quote.lines;taxRate=quote.taxRate;const v=tmOCSaleTotals(lines,quote.discount||0,taxRate);subtotal=v.subtotal;discount=v.discountAmount;tax=v.tax;total=v.total;
  }
  if(![subtotal,tax,total,discount].every(Number.isFinite)||lines.some(x=>!Number.isFinite(Number(x.unitPrice))||Number(x.unitPrice)<=0))throw Error('Importes incompletos. Revise con Contabilidad.');
- return {...o,notes:'',unitCost:Number(lines[0].unitPrice),items:source.map((x,i)=>({...x,unitCost:Number(lines[i].unitPrice),subtotal:tmOCLineCents(x.quantity,lines[i].unitPrice)/100})),subtotal,tax,total,taxRate,customerDiscount:discount};
+ return {...o,unitCost:Number(lines[0].unitPrice),items:source.map((x,i)=>({...x,unitCost:Number(lines[i].unitPrice),subtotal:tmOCLineCents(x.quantity,lines[i].unitPrice)/100})),subtotal,tax,total,taxRate,customerDiscount:discount};
 }
 function previewOrderCustomer(id){
  const o=db.orders.find(x=>x.id===id);
@@ -6023,8 +6028,8 @@ function orderDoc(o,ticket=false,customer=false){
           return `
             <div style="margin:7px 0">
               <b>${esc(itemName(item))}</b><br>
-              ${qty} × ${money(cost)}
-              = ${money(subtotal)}
+              Cant: ${qty} | Tarifa: ${money(cost)}
+              ${qty!==1||Math.round(subtotal*100)!==Math.round(cost*100)?`<br>Importe: ${money(subtotal)}`:''}
             </div>
           `;
         }).join('')
