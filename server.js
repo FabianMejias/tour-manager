@@ -2698,6 +2698,101 @@ app.patch('/api/sales/:id/receive', async (req,res) => {
   }
 });
 
+// Edición de facturas: únicamente el permiso explícito de Ventas o administrador.
+// El guardado general ya no modifica facturas existentes.
+app.patch('/api/sales/:id', async (req,res) => {
+  if (!req.session.user) return res.status(401).json({error:'No autenticado.'});
+  let client;
+  try {
+    const access=await pool.query(`
+      SELECT u.role,u.active,EXISTS(
+        SELECT 1 FROM user_permissions p
+        WHERE p.user_id=u.id AND p.permission='sales.edit' AND p.allowed=true
+      ) AS can_edit
+      FROM users u WHERE u.id=$1
+    `,[req.session.user.id]);
+    const user=access.rows[0];
+    if(!user?.active || (user.role!=='admin'&&!user.can_edit))
+      return res.status(403).json({error:'No tiene permiso para editar facturas de Tours.'});
+
+    const d=req.body||{};
+    const discount=Number(d.discount);
+    const taxRate=Number(d.taxRate);
+    const method=String(d.paymentMethod||'').trim();
+    if(!Number.isFinite(discount)||discount<0||discount>100||![0,13].includes(taxRate)||
+       !['','Cash','Tarjeta','Compra Click'].includes(method))
+      return res.status(400).json({error:'Revise el descuento, impuesto y medio de pago.'});
+
+    client=await pool.connect();
+    await client.query('BEGIN');
+    const existing=await client.query('SELECT id,passengers FROM sales WHERE id=$1 FOR UPDATE',[req.params.id]);
+    if(!existing.rows.length){
+      await client.query('ROLLBACK');
+      return res.status(404).json({error:'Factura no encontrada.'});
+    }
+    const sale=existing.rows[0];
+    const details=await client.query(`
+      SELECT id,quantity,unit_price,position FROM sale_items
+      WHERE sale_id=$1 AND active=TRUE ORDER BY position,created_at,id FOR UPDATE
+    `,[sale.id]);
+
+    const invalid=async(message)=>{
+      await client.query('ROLLBACK');
+      return res.status(400).json({error:message});
+    };
+    const round=v=>Math.round(v*100)/100;
+    const validPrice=v=>Number.isFinite(v)&&v>0&&v<=100000000;
+    let subtotal=0,unitPrice=0;
+    const edited=[];
+    if(details.rows.length){
+      const items=Array.isArray(d.items)?d.items:[];
+      const prices=new Map(items.map(x=>[String(x.id),Number(x.unitPrice)]));
+      if(items.length!==details.rows.length||prices.size!==items.length||
+         details.rows.some(x=>!validPrice(prices.get(String(x.id)))))
+        return await invalid('Revise los precios de los servicios. Si la factura cambió, actualice la página.');
+
+      for(const item of details.rows){
+        const price=prices.get(String(item.id));
+        const line=Number(item.quantity)*price;
+        subtotal+=line;
+        edited.push({id:item.id,unitPrice:price,subtotal:round(line)});
+      }
+      unitPrice=edited[0].unitPrice;
+    }else{
+      unitPrice=Number(d.unitPrice);
+      if(!validPrice(unitPrice))return await invalid('Ingrese un precio de venta válido.');
+      subtotal=Number(sale.passengers||1)*unitPrice;
+    }
+    subtotal=round(subtotal);
+    const discountAmount=round(subtotal*discount/100);
+    const taxableAmount=round(subtotal-discountAmount);
+    const tax=round(taxableAmount*taxRate/100);
+    const total=round(taxableAmount+tax);
+
+    for(const item of edited){
+      await client.query(`
+        UPDATE sale_items SET unit_price=$1,subtotal=$2,updated_at=NOW()
+        WHERE id=$3 AND sale_id=$4 AND active=TRUE
+      `,[item.unitPrice,item.subtotal,item.id,sale.id]);
+    }
+
+    await client.query(`
+      UPDATE sales SET unit_price=$1,subtotal=$2,discount_percent=$3,
+        discount_amount=$4,taxable_amount=$5,tax_rate=$6,tax_amount=$7,
+        total=$8,payment_method=$9
+      WHERE id=$10
+    `,[unitPrice,subtotal,discount,discountAmount,taxableAmount,taxRate,tax,total,method||null,sale.id]);
+    await client.query('COMMIT');
+    res.json({ok:true,sale:{unitPrice,subtotal,discount,discountAmount,taxableAmount,taxRate,tax,total,paymentMethod:method},items:edited});
+  } catch(e) {
+    if(client)await client.query('ROLLBACK').catch(()=>{});
+    console.error('Error editando factura de Tours:',e);
+    res.status(500).json({error:'No fue posible actualizar la factura.'});
+  } finally {
+    if(client)client.release();
+  }
+});
+
 app.get('/api/health', async (req,res) => {
   try { const r=await q('SELECT NOW() AS now'); res.json({ok:true, database:true, time:r.rows[0].now}); }
   catch(e){ res.status(500).json({ok:false,error:'Database connection failed'}); }
@@ -3010,7 +3105,10 @@ async function replaceState(client, db) {
 
     for (const x of incomingSales) {
 
-      const isNewSale = !existingSaleIds.has(x.id);
+      // Nunca editar una factura existente desde el estado general.
+      // Los navegadores envían también facturas ajenas al cambio actual.
+      if (existingSaleIds.has(x.id)) continue;
+      const isNewSale = true;
       const paymentMethod = String(x.paymentMethod||'').trim();
       const gtiReference = String(x.gtiReference||'').trim();
 
@@ -3149,7 +3247,7 @@ async function replaceState(client, db) {
         x.total =
           total;
       }
-      await client.query(`
+      const insertedSale = await client.query(`
         INSERT INTO sales(
           id,number,operation_number,client_id,seller_id,tour_id,client_name,
           service_date,passengers,unit_price,subtotal,discount_percent,
@@ -3157,24 +3255,7 @@ async function replaceState(client, db) {
           gti_reference,receive_status
         )
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
-        ON CONFLICT(id) DO UPDATE SET
-          client_id=EXCLUDED.client_id,
-          seller_id=EXCLUDED.seller_id,
-          tour_id=EXCLUDED.tour_id,
-          client_name=EXCLUDED.client_name,
-          service_date=EXCLUDED.service_date,
-          passengers=EXCLUDED.passengers,
-          unit_price=EXCLUDED.unit_price,
-          subtotal=EXCLUDED.subtotal,
-          discount_percent=EXCLUDED.discount_percent,
-          discount_amount=EXCLUDED.discount_amount,
-          taxable_amount=EXCLUDED.taxable_amount,
-          tax_rate=EXCLUDED.tax_rate,
-          tax_amount=EXCLUDED.tax_amount,
-          total=EXCLUDED.total,
-          currency=EXCLUDED.currency,
-          payment_method=EXCLUDED.payment_method,
-          gti_reference=EXCLUDED.gti_reference
+        ON CONFLICT(id) DO NOTHING
       `,[
         x.id,x.number,x.op,x.clientId,x.sellerId,x.tourId,x.customerName,
         x.serviceDate,x.pax||1,Number(x.unitPrice||0),Number(x.subtotal||0),
@@ -3186,6 +3267,9 @@ async function replaceState(client, db) {
         gtiReference||null,
         isNewSale ? 'Pendiente' : (x.receiveStatus||'Histórico')
       ]);
+
+      // Si otra sesión insertó el mismo ID, no tocar sus líneas.
+      if (!insertedSale.rowCount) continue;
 
       // ======================================================
       // DETALLE DE SERVICIOS DE FACTURA
@@ -3281,7 +3365,7 @@ async function replaceState(client, db) {
 
           incomingItemIds.push(itemId);
 
-          await client.query(
+          const insertedItem = await client.query(
             `
               INSERT INTO sale_items(
                 id,
@@ -3298,16 +3382,7 @@ async function replaceState(client, db) {
               VALUES(
                 $1,$2,$3,$4,$5,$6,$7,$8,TRUE,NOW()
               )
-              ON CONFLICT(id) DO UPDATE SET
-                sale_id=EXCLUDED.sale_id,
-                tour_id=EXCLUDED.tour_id,
-                description=EXCLUDED.description,
-                quantity=EXCLUDED.quantity,
-                unit_price=EXCLUDED.unit_price,
-                subtotal=EXCLUDED.subtotal,
-                position=EXCLUDED.position,
-                active=TRUE,
-                updated_at=NOW()
+              ON CONFLICT(id) DO NOTHING
             `,
             [
               itemId,
@@ -3322,6 +3397,10 @@ async function replaceState(client, db) {
               )
             ]
           );
+
+          if (!insertedItem.rowCount) {
+            throw new Error('El identificador de una línea de factura ya existe. Actualice la página.');
+          }
 
           // Mantener el mismo ID también en memoria durante
           // esta petición, para evitar duplicarlo si el estado
