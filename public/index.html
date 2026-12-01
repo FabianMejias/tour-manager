@@ -3228,7 +3228,7 @@ async function tmCorrectionSaveLogistics(id,btn){
 }
 let tmCorrectionContext=null;
 function tmCorrOptions(values,selected){
- return values.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===selected?'selected':'')+'>'+esc(x.name)+'</option>').join('');
+ return (values.some(x=>x.id===selected)?'':'<option value="" selected>Seleccione una opción</option>')+values.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===selected?'selected':'')+'>'+esc(x.name)+'</option>').join('');
 }
 function tmCorrRow(item={},price=''){
  const tourId=item.tour_id||item.tourId||'';
@@ -3264,7 +3264,7 @@ async function tmOpenOrderCorrection(id){
    const price=oldLines[i]?.tour_id===x.tour_id&&Number(oldLines[i]?.quantity)===Number(x.quantity)?oldLines[i].unit_price:exact.length===1?exact[0].unit_price:ocLines.length===1&&oldLines.length===1?oldLines[0].unit_price:'';
    return tmCorrRow(x,price);
   }).join('');
-  const history=(s.history||[]).map(a=>'<details class="tm-corr-audit-entry"><summary>'+esc(displayServiceDate(String(a.changed_at).slice(0,10)))+' · '+esc(new Date(a.changed_at).toLocaleTimeString('es-CR',{timeZone:'America/Costa_Rica'}))+' · '+esc(a.actor)+' · '+esc(a.reason)+'</summary><div>Antes: '+tmCorrLineSummary(a.before_state,'order')+' · OC '+money(a.before_state.order.total)+' / factura '+money(a.before_state.sale.total)+'</div><div>Factura anterior: '+tmCorrLineSummary(a.before_state,'sale')+'</div><div>Después: '+tmCorrLineSummary(a.after_state,'order')+' · OC '+money(a.after_state.order.total)+' / factura '+money(a.after_state.sale.total)+'</div></details>').join('');
+  const history=(s.history||[]).map(a=>'<details class="tm-corr-audit-entry"><summary>'+esc(new Date(a.changed_at).toLocaleDateString('es-CR',{timeZone:'America/Costa_Rica'}))+' · '+esc(new Date(a.changed_at).toLocaleTimeString('es-CR',{timeZone:'America/Costa_Rica'}))+' · '+esc(a.actor)+' · '+esc(a.reason)+'</summary><div>Antes: '+tmCorrLineSummary(a.before_state,'order')+' · OC '+money(a.before_state.order.total)+' / factura '+money(a.before_state.sale.total)+'</div><div>Factura anterior: '+tmCorrLineSummary(a.before_state,'sale')+'</div><div>Después: '+tmCorrLineSummary(a.after_state,'order')+' · OC '+money(a.after_state.order.total)+' / factura '+money(a.after_state.sale.total)+'</div></details>').join('');
   modal('Modificar OC facturada · '+esc(tmCompactNumber(o.number)),'<div class="tm-corr"><div class="tm-corr-original"><div><b>OC '+esc(o.number)+'</b><small>'+tmCorrLineSummary(s,'order')+'</small><strong>'+money(o.total)+'</strong></div><div><b>Factura '+esc(v.number)+'</b><small>'+tmCorrLineSummary(s,'sale')+'</small><strong>'+money(v.total)+'</strong></div></div>'+(mismatched?'<div class="tm-corr-alert">Los servicios de la OC y factura actualmente no coinciden. Confirme cuál fue el servicio real antes de guardar. Se proponen los servicios actuales de la OC.</div>':'')+(s.paid?'<div class="tm-corr-alert">Proveedor ya pagado: se conservarán proveedor, moneda, subtotal, IVA y total del costo. Los cambios que alteren esos importes se rechazarán.</div>':'')+'<div class="tm-corr-grid"><label>Cliente<select id="tmCorrClient">'+tmCorrOptions(db.clients,o.client_id)+'</select></label><label>Nombre del pasajero<input id="tmCorrPassenger" value="'+esc(o.client_name)+'"></label><label>Proveedor<select id="tmCorrSupplier" '+(s.paid?'disabled':'')+'>'+tmCorrOptions(db.suppliers,o.supplier_id)+'</select></label><label>Vendedor<select id="tmCorrSeller">'+tmCorrOptions(db.sellers,o.seller_id)+'</select></label><label>Fecha de servicio<input type="date" id="tmCorrDate" value="'+esc(dateOnly(o.service_date))+'"></label><label>Hora<input type="time" id="tmCorrTime" value="'+esc(String(o.service_time||'').slice(0,5))+'"></label><label>Pickup<input id="tmCorrPlace" value="'+esc(o.pickup_place||'')+'"></label><label>Drop Off<input id="tmCorrDrop" value="'+esc(o.drop_off||'')+'"></label></div><h3>Servicios que quedarán en ambos documentos</h3><div id="tmCorrLines">'+rows+'</div><button class="secondary" onclick="tmCorrAdd()">+ Agregar servicio</button><div class="tm-corr-tax"><label><input type="checkbox" id="tmCorrTax" '+(Number(o.tax_rate)>0?'checked':'')+' onchange="tmCorrCalc()"> Aplicar IVA 13% a costos</label><small>Se conserva el descuento de la factura ('+esc(Number(v.discount_percent||0))+'%) y su IVA ('+esc(Number(v.tax_rate||0))+'%). Moneda: USD.</small></div><div id="tmCorrTotals" class="tm-corr-original"></div><div id="tmCorrReceiveNotice" class="tm-corr-alert" style="display:none"></div><label>Observaciones<textarea id="tmCorrNotes" rows="2">'+esc(o.notes||'')+'</textarea></label><label>Motivo obligatorio de la corrección<textarea id="tmCorrReason" maxlength="2000" rows="3" placeholder="Ej. Cliente solicitó cambio de tour a última hora"></textarea></label><label class="tm-corr-confirm"><input type="checkbox" id="tmCorrConfirm"> Confirmo que los servicios, cantidades y precios son correctos y revisaré cualquier corrección necesaria en GTI. Esta operación solo modifica los documentos internos.</label><details class="tm-corr-history"><summary>Historial de correcciones ('+(s.history||[]).length+')</summary>'+(history||'<p>No hay correcciones registradas.</p>')+'</details><div class="actions"><button class="secondary" onclick="closeModal()">Cancelar</button><button class="primary" onclick="tmCorrSave(this)">Confirmar corrección</button></div></div>');
   tmCorrCalc();
  }catch(e){alert(e.message);}
@@ -3297,7 +3297,7 @@ async function tmCorrSave(btn){
  const order={clientId:$('tmCorrClient').value,customerName:$('tmCorrPassenger').value,supplierId:$('tmCorrSupplier').value,sellerId:$('tmCorrSeller').value,serviceDate:$('tmCorrDate').value,time:$('tmCorrTime').value,place:$('tmCorrPlace').value,dropOff:$('tmCorrDrop').value,notes:$('tmCorrNotes').value,taxRate:$('tmCorrTax').checked?13:0,currency:'USD',items:lines.map(x=>({tourId:x.tourId,quantity:x.quantity,unitCost:x.unitCost}))};
  btn.disabled=true;
  try{
-  const r=await fetch('/api/purchase-orders/'+encodeURIComponent(s.order.id)+'/correction',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:s.version,reason,order,prices:lines.map(x=>x.unitPrice)})}),d=await r.json().catch(()=>({}));
+  const r=await fetch('/api/purchase-orders/'+encodeURIComponent(s.order.id)+'/correction',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:s.version,reason,confirmed:true,order,prices:lines.map(x=>x.unitPrice)})}),d=await r.json().catch(()=>({}));
   if(!r.ok||!d.ok)throw Error(d.error||'No se pudo realizar la corrección.');
   tmCorrectionContext=null;closeModal();
   try{db=await loadDB();render();}catch(e){alert('Corrección guardada. Actualice la página antes de continuar.');return;}
@@ -6731,17 +6731,17 @@ async function tmReceiveSale(id){
    </label>
    <div class="actions">
      <button class="secondary" onclick="closeModal()">Cancelar</button>
-     <button class="primary" onclick="tmConfirmReceiveSale('${id}')">Confirmar recibido</button>
+     <button class="primary" onclick="tmConfirmReceiveSale('${id}',${Number(s.total)})">Confirmar recibido</button>
    </div>
  `);
 }
 
-async function tmConfirmReceiveSale(id){
+async function tmConfirmReceiveSale(id,expectedTotal){
  try{
    const r=await fetch('/api/sales/'+id+'/receive',{
      method:'PATCH',
      headers:{'Content-Type':'application/json'},
-     body:JSON.stringify({note:$('tmSaleReceiveNote')?.value||''})
+     body:JSON.stringify({note:$('tmSaleReceiveNote')?.value||'',expectedTotal})
    });
    const d=await r.json().catch(()=>({}));
    if(!r.ok)throw new Error(d.error||'No fue posible confirmar el dinero.');
